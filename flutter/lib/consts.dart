@@ -22,6 +22,12 @@ const kKeyTranslateMode = 'translate';
 const String kPlatformAdditionsIsWayland = "is_wayland";
 const String kPlatformAdditionsIsInstalled = "is_installed";
 const String kPlatformAdditionsIddImpl = "idd_impl";
+// RemoteDesk (AzriaSolutions) attribution, shown in the About dialogs.
+const String kRemoteDeskBasedOnText = 'Based on RustDesk (AGPL-3.0)';
+const String kRemoteDeskUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
+const String kRemoteDeskSourceUrl =
+    'https://github.com/azriasolutions-coder/remotedesk';
+
 const String kPlatformAdditionsRustDeskVirtualDisplays =
     "rustdesk_virtual_displays";
 const String kPlatformAdditionsAmyuniVirtualDisplays =

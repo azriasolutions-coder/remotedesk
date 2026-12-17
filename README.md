@@ -1,3 +1,5 @@
+> **RemoteDesk by AzriaSolutions** is a modified build of RustDesk 1.5.5 (AGPL-3.0). See [REMOTEDESK_CHANGES.md](REMOTEDESK_CHANGES.md) for the list of changes. The upstream README follows unchanged.
+
 <p align="center">
   <img src="res/logo-header.svg" alt="RustDesk - Your remote desktop"><br>
   <a href="#raw-steps-to-build">Build</a> •

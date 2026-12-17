@@ -2669,12 +2669,21 @@ class _AboutState extends State<_About> {
                     translate('Privacy Statement'),
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
+              const Text('by AzriaSolutions').marginSymmetric(vertical: 4.0),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com');
+                    launchUrlString(kRemoteDeskUpstreamUrl);
                   },
-                  child: Text(
-                    translate('Website'),
+                  child: const Text(
+                    kRemoteDeskBasedOnText,
+                    style: linkStyle,
+                  ).marginSymmetric(vertical: 4.0)),
+              InkWell(
+                  onTap: () {
+                    launchUrlString(kRemoteDeskSourceUrl);
+                  },
+                  child: const Text(
+                    'Source code',
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
               Container(
