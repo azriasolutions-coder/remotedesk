@@ -1303,21 +1303,15 @@ fn get_api_server_(api: String, custom: String) -> String {
     if !api.is_empty() {
         return api.to_owned();
     }
-    let s0 = get_custom_rendezvous_server(custom);
-    if !s0.is_empty() {
-        let s = crate::increase_port(&s0, -2);
-        if s == s0 {
-            let s = if hbb_common::is_ipv6_str(&s) && !s.starts_with('[') {
-                format!("[{s}]")
-            } else {
-                s
-            };
-            return format!("http://{}:{}", s, config::RENDEZVOUS_PORT - 2);
-        } else {
-            return format!("http://{}", s);
-        }
-    }
-    "https://admin.rustdesk.com".to_owned()
+    // RemoteDesk: the API server is a build-time setting (env REMOTEDESK_API_SERVER, e.g.
+    // "https://api.example.com"). Upstream derives "http://<id-server>:21114" here, or falls back
+    // to admin.rustdesk.com. We derive nothing: with the variable unset there is no API server,
+    // so no heartbeat, sysinfo or audit request is sent anywhere.
+    let _ = custom;
+    option_env!("REMOTEDESK_API_SERVER")
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
 }
 
 #[inline]

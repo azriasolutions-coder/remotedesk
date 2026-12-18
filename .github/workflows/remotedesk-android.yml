@@ -22,6 +22,8 @@ env:
   VERSION: "1.5.5"
   NDK_VERSION: "r28c"
   ANDROID_SIGNING_KEY: "${{ secrets.ANDROID_SIGNING_KEY }}"
+  # Optional repository variable. Empty = the app has no API server and sends no heartbeat/sysinfo/audit.
+  REMOTEDESK_API_SERVER: "${{ vars.REMOTEDESK_API_SERVER }}"
 
 jobs:
   generate-bridge:

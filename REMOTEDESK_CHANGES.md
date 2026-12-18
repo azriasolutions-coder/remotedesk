@@ -16,6 +16,8 @@ Import
 Defaults (`libs/hbb_common/src/config.rs`)
 - `APP_NAME` default: RustDesk -> RemoteDesk. Upstream then treats the build as a custom client: translated UI text shows the app name, the software update check against rustdesk.com is skipped, config directory and URI scheme follow the name.
 - `PROD_RENDEZVOUS_SERVER` and `RENDEZVOUS_SERVERS`: our self-hosted ID/relay server 213.199.38.245. `RS_PUB_KEY`: that server's public key.
+- `BUILTIN_SETTINGS` starts with `hide-powered-by-me=Y` (the RustDesk credit lives in About).
+- `src/common.rs` `get_api_server_`: the API server is no longer derived from the ID server (`http://<id-server>:21114`) and no longer falls back to admin.rustdesk.com. It is the user's `api-server` option, else the build-time env `REMOTEDESK_API_SERVER`, else empty. Empty means no heartbeat, sysinfo or audit request is sent.
 - No other engine change. No telemetry or network endpoint added.
 
 Android (`flutter/android`)
@@ -23,6 +25,7 @@ Android (`flutter/android`)
 - App label, accessibility service label, notification title/channel name, boot toast and resource strings: RustDesk -> RemoteDesk.
 - Deep link scheme rustdesk:// -> remotedesk:// (matches the app-name based URI prefix).
 - Launcher, adaptive and status-bar icons replaced.
+- Log files written to the user-chosen folder are named `remotedesk-*.txt` (was `rustdesk-*.txt`).
 
 Flutter UI (`flutter/lib`)
 - About (mobile settings section and dialog, desktop settings page): "by AzriaSolutions", "Based on RustDesk (AGPL-3.0)" linking to upstream, and a "Source code" link to this repository. The upstream website link is replaced by these; the upstream copyright line is kept.
