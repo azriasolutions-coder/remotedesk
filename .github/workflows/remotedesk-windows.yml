@@ -75,6 +75,32 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      - name: Provide unzip for the flutter action
+        # The windows-2022 image no longer has unzip in Git bash; the pinned flutter action needs it.
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null 2>&1; then
+            mkdir -p "$RUNNER_TEMP/shim"
+            cat > "$RUNNER_TEMP/shim/unzip" <<'EOS'
+          #!/bin/bash
+          # minimal stand-in: unzip [-q] [-o] <archive> -d <dir>
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -q|-o) shift ;;
+              -d) dest="$2"; shift 2 ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          7z x -y -bd -o"$dest" "$archive" > /dev/null || /c/Windows/System32/tar.exe -xf "$archive" -C "$dest"
+          EOS
+            chmod +x "$RUNNER_TEMP/shim/unzip"
+            cygpath -w "$RUNNER_TEMP/shim" >> "$GITHUB_PATH"
+            echo "unzip shim installed"
+          else
+            echo "unzip present: $(command -v unzip)"
+          fi
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
