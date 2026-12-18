@@ -29,6 +29,7 @@ Android (`flutter/android`)
 
 Flutter UI (`flutter/lib`)
 - About (mobile settings section and dialog, desktop settings page): "by AzriaSolutions", "Based on RustDesk (AGPL-3.0)" linking to upstream, and a "Source code" link to this repository. The upstream website link is replaced by these; the upstream copyright line is kept.
+- `flutter/lib/consts.dart`: `kRemoteDeskContactEmail` placeholder (not displayed yet; added after the 2026-12-18 APK build e78c2d7, no functional change).
 - Desktop title bar shows the app name instead of the literal "RustDesk".
 - `flutter/assets`: `icon.svg` replaced, `icon.png`, `logo.png`, `logo_light.png`, `logo_dark.png` added.
 
