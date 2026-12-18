@@ -4335,3 +4335,12 @@ Widget? buildAvatarWidget({
     ),
   );
 }
+
+// RemoteDesk: privacy statement on our own site, Hebrew page for a Hebrew UI.
+String remoteDeskPrivacyUrl() {
+  final lang = bind.mainGetLocalOption(key: kCommConfKeyLang);
+  final l = (lang.isEmpty ? localeName : lang).toLowerCase();
+  return (l.startsWith('he') || l.startsWith('iw'))
+      ? kRemoteDeskPrivacyUrlHe
+      : kRemoteDeskPrivacyUrl;
+}

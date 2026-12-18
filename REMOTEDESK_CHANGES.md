@@ -30,6 +30,9 @@ Android (`flutter/android`)
 Flutter UI (`flutter/lib`)
 - About (mobile settings section and dialog, desktop settings page): "by AzriaSolutions", "Based on RustDesk (AGPL-3.0)" linking to upstream, and a "Source code" link to this repository. The upstream website link is replaced by these; the upstream copyright line is kept.
 - `flutter/lib/consts.dart`: `kRemoteDeskContactEmail` = support@remotedesk.co.il, shown as a "Contact" tile in the mobile About section (added after the 2026-12-18 APK build e78c2d7; first included in the next build).
+- Privacy Statement links (mobile settings, desktop About, Windows install page) open https://remotedesk.co.il/privacy.html (Hebrew UI: /he/privacy.html) instead of rustdesk.com.
+- Mobile settings: Account/Login, Deploy and the end-of-connection note switch are hidden while no API server is configured.
+- `src/lang.rs`, `src/lang/en.rs`, `src/lang/he.rs`: the "upgrade server" message no longer names RustDesk Server Pro.
 - Desktop title bar shows the app name instead of the literal "RustDesk".
 - `flutter/assets`: `icon.svg` replaced, `icon.png`, `logo.png`, `logo_light.png`, `logo_dark.png` added.
 

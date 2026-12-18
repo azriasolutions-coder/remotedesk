@@ -106,6 +106,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
   var _enableIpv6Punch = false;
   var _enableWebrtc = false;
   var _isUsingPublicServer = false;
+  // RemoteDesk: account features need an API server; hidden while none is configured.
+  var _hasApiServer = false;
   var _allowAskForNoteAtEndOfConnection = false;
   var _preventSleepWhileConnected = true;
 
@@ -236,6 +238,12 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
       if (_isUsingPublicServer != isUsingPublicServer) {
         update = true;
         _isUsingPublicServer = isUsingPublicServer;
+      }
+
+      final hasApiServer = (await bind.mainGetApiServer()).isNotEmpty;
+      if (_hasApiServer != hasApiServer) {
+        update = true;
+        _hasApiServer = hasApiServer;
       }
 
       if (update) {
@@ -736,7 +744,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
     final settings = SettingsList(
       sections: [
         customClientSection,
-        if (!bind.isDisableAccount())
+        if (!bind.isDisableAccount() && _hasApiServer)
           SettingsSection(
             title: Text(translate('Account')),
             tiles: [
@@ -783,7 +791,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) {
                   changeSocks5Proxy();
                 }),
-          if (isAndroid && !bind.isOutgoingOnly())
+          if (isAndroid && !bind.isOutgoingOnly() && _hasApiServer)
             SettingsTile(
                 title: Text(translate('Deploy')),
                 leading: Icon(Icons.cloud_upload),
@@ -933,7 +941,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 });
               },
             ),
-          if (!bind.isDisableAccount())
+          if (!bind.isDisableAccount() && _hasApiServer)
             SettingsTile.switchTile(
               title: Text(translate('note-at-conn-end-tip')),
               initialValue: _allowAskForNoteAtEndOfConnection,
@@ -1132,7 +1140,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             SettingsTile(
               title: Text(translate("Privacy Statement")),
               onPressed: (context) =>
-                  launchUrlString('https://rustdesk.com/privacy.html'),
+                  launchUrlString(remoteDeskPrivacyUrl()),
               leading: Icon(Icons.privacy_tip),
             )
           ],
