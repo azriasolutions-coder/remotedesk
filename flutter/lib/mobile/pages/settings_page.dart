@@ -1093,6 +1093,19 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 ),
                 leading: Icon(Icons.source)),
             SettingsTile(
+                onPressed: (context) async {
+                  await launchUrl(Uri.parse('mailto:$kRemoteDeskContactEmail'));
+                },
+                title: Text('Contact'),
+                value: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(kRemoteDeskContactEmail,
+                      style: TextStyle(
+                        decoration: TextDecoration.underline,
+                      )),
+                ),
+                leading: Icon(Icons.email)),
+            SettingsTile(
                 title: Text(translate("Build Date")),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),

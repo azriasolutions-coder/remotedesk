@@ -27,9 +27,8 @@ const String kRemoteDeskBasedOnText = 'Based on RustDesk (AGPL-3.0)';
 const String kRemoteDeskUpstreamUrl = 'https://github.com/rustdesk/rustdesk';
 const String kRemoteDeskSourceUrl =
     'https://github.com/azriasolutions-coder/remotedesk';
-// Single place for the support contact address. PLACEHOLDER: not shown anywhere in the UI yet;
-// replace with the final dedicated mailbox before it is displayed. No phone or WhatsApp links.
-const String kRemoteDeskContactEmail = 'support@example.invalid';
+// Single place for the support contact address. Email only: no phone or WhatsApp links.
+const String kRemoteDeskContactEmail = 'support@remotedesk.co.il';
 
 const String kPlatformAdditionsRustDeskVirtualDisplays =
     "rustdesk_virtual_displays";
