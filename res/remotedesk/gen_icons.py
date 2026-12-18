@@ -116,6 +116,8 @@ def main():
         # adaptive foreground: safe zone is the centre 66/108, keep the leaf inside it
         save(leaf_on(fg, 0.50, bg=(0, 0, 0, 0)), f"{res}/mipmap-{dpi}/ic_launcher_foreground.png")
         save(silhouette(stat), f"{res}/mipmap-{dpi}/ic_stat_logo.png")
+    # Android floating window button (replaces the upstream vector logo)
+    save(leaf_on(128, 0.70, mask="round"), f"{res}/drawable/floating_window.png")
     # in-app icon + desktop/tray resources
     save(leaf_on(512, 0.84), "flutter/assets/icon.png")
     buf = io.BytesIO(); leaf_on(256, 0.84).save(buf, format="PNG")

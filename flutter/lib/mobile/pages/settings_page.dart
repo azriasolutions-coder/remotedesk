@@ -38,7 +38,7 @@ class SettingsPage extends StatefulWidget implements PageShape {
   State<SettingsPage> createState() => _SettingsState();
 }
 
-const url = 'https://rustdesk.com/';
+const url = 'https://remotedesk.co.il/';
 
 enum KeepScreenOn {
   never,
@@ -1075,30 +1075,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 ),
                 leading: Icon(Icons.info)),
             SettingsTile(
-                onPressed: (context) async {
-                  await launchUrl(Uri.parse(kRemoteDeskUpstreamUrl));
-                },
-                title: Text(kRemoteDeskBasedOnText),
-                value: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('github.com/rustdesk/rustdesk',
-                      style: TextStyle(
-                        decoration: TextDecoration.underline,
-                      )),
-                ),
-                leading: Icon(Icons.code)),
-            SettingsTile(
-                onPressed: (context) async {
-                  await launchUrl(Uri.parse(kRemoteDeskSourceUrl));
-                },
-                title: Text('Source code'),
-                value: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('github.com/azriasolutions-coder/remotedesk',
-                      style: TextStyle(
-                        decoration: TextDecoration.underline,
-                      )),
-                ),
+                onPressed: (context) => showOpenSourceLicenses(),
+                title: Text('Open source licenses'),
                 leading: Icon(Icons.source)),
             SettingsTile(
                 onPressed: (context) async {

@@ -15,7 +15,7 @@ Import
 
 Defaults (`libs/hbb_common/src/config.rs`)
 - `APP_NAME` default: RustDesk -> RemoteDesk. Upstream then treats the build as a custom client: translated UI text shows the app name, the software update check against rustdesk.com is skipped, config directory and URI scheme follow the name.
-- `PROD_RENDEZVOUS_SERVER` and `RENDEZVOUS_SERVERS`: our self-hosted ID/relay server 213.199.38.245. `RS_PUB_KEY`: that server's public key.
+- `PROD_RENDEZVOUS_SERVER` and `RENDEZVOUS_SERVERS`: our self-hosted ID/relay server rs.remotedesk.co.il. `RS_PUB_KEY`: that server's public key.
 - `BUILTIN_SETTINGS` starts with `hide-powered-by-me=Y` (the RustDesk credit lives in About).
 - `src/common.rs` `get_api_server_`: the API server is no longer derived from the ID server (`http://<id-server>:21114`) and no longer falls back to admin.rustdesk.com. It is the user's `api-server` option, else the build-time env `REMOTEDESK_API_SERVER`, else empty. Empty means no heartbeat, sysinfo or audit request is sent.
 - No other engine change. No telemetry or network endpoint added.
@@ -43,5 +43,14 @@ Icons (`res/`, `flutter/windows/runner/resources/app_icon.ico`)
 CI (`.github/workflows`)
 - Upstream workflows removed except `bridge.yml` (reduced to the one bridge variant we use).
 - Added `remotedesk-android.yml`: manual trigger, Android arm64 only, signs with our key, uploads a workflow artifact, publishes nothing.
+
+## Changes (2026-12-18, second round)
+
+- Server default is the DNS name rs.remotedesk.co.il (same public key), not a raw IP.
+- Look: brand colours replace the upstream blue (`MyTheme.accent`/`button`/`idColor`, light and dark `ColorScheme.primary`, Android `colors.xml`, desktop About box). Android floating button uses the leaf icon (`drawable/floating_window.png` replaces the vector).
+- About: the credit "Based on RustDesk (AGPL-3.0)", the upstream copyright notice, the no-warranty note, the licence link and the source link moved to an "Open source licenses" dialog opened from About (`showOpenSourceLicenses` in `flutter/lib/common.dart`). Desktop About shows "Copyright AzriaSolutions" and the contact address; the upstream slogan line is removed.
+- Links to rustdesk.com for download/pricing point to https://remotedesk.co.il.
+- Windows: `HARD_SETTINGS` starts with `disable-installation=Y` on Windows (portable only, no Install prompt); `Runner.rc` and the `winres` metadata in `Cargo.toml` and `libs/portable/Cargo.toml` carry RemoteDesk / AzriaSolutions; the upstream copyright holder stays in LegalCopyright; title-bar fallback name and the console message-box caption renamed.
+- CI: added `remotedesk-windows.yml` (manual, x64, unsigned single-file portable `RemoteDesk.exe`, inner executable renamed to `RemoteDesk.exe`, no installer/MSI, no driver or helper downloads: virtual display driver, remote printer driver and the topmost-window privacy helper are not bundled).
 
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->

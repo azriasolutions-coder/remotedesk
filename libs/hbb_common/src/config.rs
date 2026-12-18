@@ -67,7 +67,7 @@ lazy_static::lazy_static! {
     static ref STATUS: RwLock<Status> = RwLock::new(Status::load());
     static ref ONLINE: Mutex<HashMap<String, i64>> = Default::default();
     // RemoteDesk: preconfigured for the AzriaSolutions self-hosted server.
-    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("213.199.38.245".to_owned());
+    pub static ref PROD_RENDEZVOUS_SERVER: RwLock<String> = RwLock::new("rs.remotedesk.co.il".to_owned());
     pub static ref EXE_RENDEZVOUS_SERVER: RwLock<String> = Default::default();
     pub static ref APP_NAME: RwLock<String> = RwLock::new("RemoteDesk".to_owned());
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
@@ -79,7 +79,12 @@ lazy_static::lazy_static! {
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    // RemoteDesk: the Windows build is portable only, so the "Install" prompt is disabled.
+    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(if cfg!(windows) {
+        HashMap::from([("disable-installation".to_owned(), "Y".to_owned())])
+    } else {
+        HashMap::new()
+    });
     // RemoteDesk: the RustDesk credit is shown in About, not as a "Powered by" line.
     pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([(
         "hide-powered-by-me".to_owned(),
@@ -118,7 +123,7 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["213.199.38.245"];
+pub const RENDEZVOUS_SERVERS: &[&str] = &["rs.remotedesk.co.il"];
 pub const RS_PUB_KEY: &str = "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;

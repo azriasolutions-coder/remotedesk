@@ -2672,22 +2672,22 @@ class _AboutState extends State<_About> {
               const Text('by AzriaSolutions').marginSymmetric(vertical: 4.0),
               InkWell(
                   onTap: () {
-                    launchUrlString(kRemoteDeskUpstreamUrl);
+                    launchUrlString('mailto:$kRemoteDeskContactEmail');
                   },
                   child: const Text(
-                    kRemoteDeskBasedOnText,
+                    kRemoteDeskContactEmail,
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString(kRemoteDeskSourceUrl);
+                    showOpenSourceLicenses();
                   },
                   child: const Text(
-                    'Source code',
+                    'Open source licenses',
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
               Container(
-                decoration: const BoxDecoration(color: Color(0xFF2c8cff)),
+                decoration: const BoxDecoration(color: Color(0xFF073B36)),
                 padding:
                     const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
                 child: SelectionArea(
@@ -2698,15 +2698,9 @@ class _AboutState extends State<_About> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Copyright © ${DateTime.now().toString().substring(0, 4)} Purslane Tech Pte. Ltd.\n$license',
+                            'Copyright © ${DateTime.now().toString().substring(0, 4)} AzriaSolutions',
                             style: const TextStyle(color: Colors.white),
                           ),
-                          Text(
-                            translate('Slogan_tip'),
-                            style: TextStyle(
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white),
-                          )
                         ],
                       ),
                     ),
