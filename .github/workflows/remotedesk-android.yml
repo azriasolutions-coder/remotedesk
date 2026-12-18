@@ -315,3 +315,40 @@ jobs:
           path: ${{steps.sign-rustdesk.outputs.signedReleaseFile}}
           retention-days: 14
           if-no-files-found: error
+
+      # Google Play needs an Android App Bundle. Built after the APK so a problem here cannot break the APK.
+      - name: Build and sign AAB (Google Play upload format)
+        if: env.ANDROID_SIGNING_KEY != null
+        continue-on-error: true
+        shell: bash
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          KS_B64: ${{ secrets.ANDROID_SIGNING_KEY }}
+          KS_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          KS_PASS: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          pushd flutter
+          flutter build appbundle --release --target-platform android-arm64
+          popd
+          AAB=flutter/build/app/outputs/bundle/release/app-release.aab
+          # drop the debug signature Gradle added, then sign with our key
+          zip -d "$AAB" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' || true
+          umask 077
+          echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          jarsigner -keystore "$RUNNER_TEMP/ks.jks" -storepass:env KS_PASS -keypass:env KEY_PASS \
+            -sigalg SHA256withRSA -digestalg SHA-256 "$AAB" "$KS_ALIAS"
+          rm -f "$RUNNER_TEMP/ks.jks"
+          jarsigner -verify "$AAB" | tail -2
+          mkdir -p aab && cp "$AAB" "aab/remotedesk-${{ env.VERSION }}-arm64.aab"
+          ls -l aab
+
+      - name: Upload signed AAB (workflow artifact only, nothing is published)
+        if: env.ANDROID_SIGNING_KEY != null
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: remotedesk-${{ env.VERSION }}-arm64-aab
+          path: aab/*.aab
+          retention-days: 14
