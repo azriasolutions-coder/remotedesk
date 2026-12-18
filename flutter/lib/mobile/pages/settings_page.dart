@@ -1060,18 +1060,38 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           title: Text(translate("About")),
           tiles: [
             SettingsTile(
-                onPressed: (context) async {
-                  await launchUrl(Uri.parse(url));
-                },
                 title: Text('${translate('Version')}: $version'),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('rustdesk.com',
+                  child: Text('by AzriaSolutions'),
+                ),
+                leading: Icon(Icons.info)),
+            SettingsTile(
+                onPressed: (context) async {
+                  await launchUrl(Uri.parse(kRemoteDeskUpstreamUrl));
+                },
+                title: Text(kRemoteDeskBasedOnText),
+                value: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('github.com/rustdesk/rustdesk',
                       style: TextStyle(
                         decoration: TextDecoration.underline,
                       )),
                 ),
-                leading: Icon(Icons.info)),
+                leading: Icon(Icons.code)),
+            SettingsTile(
+                onPressed: (context) async {
+                  await launchUrl(Uri.parse(kRemoteDeskSourceUrl));
+                },
+                title: Text('Source code'),
+                value: Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text('github.com/azriasolutions-coder/remotedesk',
+                      style: TextStyle(
+                        decoration: TextDecoration.underline,
+                      )),
+                ),
+                leading: Icon(Icons.source)),
             SettingsTile(
                 title: Text(translate("Build Date")),
                 value: Padding(

@@ -25,7 +25,7 @@ Android (`flutter/android`)
 - Launcher, adaptive and status-bar icons replaced.
 
 Flutter UI (`flutter/lib`)
-- About (mobile and desktop): "by AzriaSolutions", "Based on RustDesk (AGPL-3.0)" linking to upstream, and a "Source code" link to this repository. The upstream website link is replaced by these; the upstream copyright line is kept.
+- About (mobile settings section and dialog, desktop settings page): "by AzriaSolutions", "Based on RustDesk (AGPL-3.0)" linking to upstream, and a "Source code" link to this repository. The upstream website link is replaced by these; the upstream copyright line is kept.
 - Desktop title bar shows the app name instead of the literal "RustDesk".
 - `flutter/assets`: `icon.svg` replaced, `icon.png`, `logo.png`, `logo_light.png`, `logo_dark.png` added.
 
