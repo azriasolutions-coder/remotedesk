@@ -746,7 +746,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
         customClientSection,
         if (!bind.isDisableAccount() && _hasApiServer)
           SettingsSection(
-            title: Text(translate('Account')),
+            title: Text(translate('Account'),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             tiles: [
               SettingsTile(
                 title: Obx(() => Text(gFFI.userModel.userName.value.isEmpty
@@ -773,7 +774,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
               ),
             ],
           ),
-        SettingsSection(title: Text(translate("Settings")), tiles: [
+        SettingsSection(title: Text(translate("Settings"),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)), tiles: [
           if (!disabledSettings && !_hideNetwork && !_hideServer)
             SettingsTile(
                 title: Text(translate('ID/Relay Server')),
@@ -974,7 +976,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             ),
         ]),
         if (isAndroid)
-          SettingsSection(title: Text(translate('Hardware Codec')), tiles: [
+          SettingsSection(title: Text(translate('Hardware Codec'),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)), tiles: [
             SettingsTile.switchTile(
               title: Text(translate('Enable hardware codec')),
               initialValue: _enableHardwareCodec,
@@ -992,7 +995,8 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
           ]),
         if (isAndroid)
           SettingsSection(
-            title: Text(translate("Recording")),
+            title: Text(translate("Recording"),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             tiles: [
               if (!outgoingOnly)
                 SettingsTile.switchTile(
@@ -1046,13 +1050,15 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             !disabledSettings &&
             !outgoingOnly &&
             !hideSecuritySettings)
-          SettingsSection(title: Text('2FA'), tiles: tfaTiles),
+          SettingsSection(title: Text('2FA',
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)), tiles: tfaTiles),
         if (isAndroid &&
             !disabledSettings &&
             !outgoingOnly &&
             !hideSecuritySettings)
           SettingsSection(
-            title: Text(translate("Share screen")),
+            title: Text(translate("Share screen"),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             tiles: shareScreenTiles,
           ),
         if (!bind.isIncomingOnly()) defaultDisplaySection(),
@@ -1061,11 +1067,13 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
             !outgoingOnly &&
             !hideSecuritySettings)
           SettingsSection(
-            title: Text(translate("Enhancements")),
+            title: Text(translate("Enhancements"),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)),
             tiles: enhancementsTiles,
           ),
         SettingsSection(
-          title: Text(translate("About")),
+          title: Text(translate("About"),
+                style: TextStyle(color: Theme.of(context).colorScheme.primary)),
           tiles: [
             SettingsTile(
                 title: Text('${translate('Version')}: $version'),

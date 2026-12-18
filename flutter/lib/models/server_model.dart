@@ -911,21 +911,25 @@ showInputWarnAlert(FFI ffi) {
       close();
     }
 
+    // RemoteDesk: prominent disclosure and consent for the Accessibility API.
+    // Nothing is opened unless the user taps "Agree".
     return CustomAlertDialog(
-      title: Text(translate("How to get Android input permission?")),
+      title: Text(translate("accessibility_disclosure_title")),
       content: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(translate("android_input_permission_tip1")),
+          Text(translate("accessibility_disclosure_what")),
           const SizedBox(height: 10),
-          Text(translate("android_input_permission_tip2")),
+          Text(translate("accessibility_disclosure_data")),
+          const SizedBox(height: 10),
+          Text(translate("accessibility_disclosure_next")),
         ],
       ),
       actions: [
-        dialogButton("Cancel", onPressed: close, isOutline: true),
-        dialogButton("Open System Setting", onPressed: submit),
+        dialogButton("Not now", onPressed: close, isOutline: true),
+        dialogButton("Agree", onPressed: submit),
       ],
-      onSubmit: submit,
       onCancel: close,
     );
   });

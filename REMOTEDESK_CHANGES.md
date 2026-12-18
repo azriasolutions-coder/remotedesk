@@ -53,4 +53,10 @@ CI (`.github/workflows`)
 - Windows: `HARD_SETTINGS` starts with `disable-installation=Y` on Windows (portable only, no Install prompt); `Runner.rc` and the `winres` metadata in `Cargo.toml` and `libs/portable/Cargo.toml` carry RemoteDesk / AzriaSolutions; the upstream copyright holder stays in LegalCopyright; title-bar fallback name and the console message-box caption renamed.
 - CI: added `remotedesk-windows.yml` (manual, x64, unsigned single-file portable `RemoteDesk.exe`, inner executable renamed to `RemoteDesk.exe`, no installer/MSI, no driver or helper downloads: virtual display driver, remote printer driver and the topmost-window privacy helper are not bundled).
 
+## Changes (2026-12-18, third round)
+
+- Android: the dialog shown before the accessibility settings is now a disclosure and consent screen (what the Accessibility API is used for, that nothing is collected or shared, Agree / Not now). New strings in `src/lang/en.rs` and `src/lang/he.rs`, dialog in `flutter/lib/models/server_model.dart`.
+- Mobile settings: section titles use the theme primary colour.
+- CI: the Android workflow also builds and signs an AAB (`continue-on-error`, artifact only).
+
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->
