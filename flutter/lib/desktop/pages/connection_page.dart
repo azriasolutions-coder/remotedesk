@@ -368,7 +368,7 @@ class _ConnectionPageState extends State<ConnectionPage>
         action('Transfer file', isFileTransfer: true),
         if (!isViewCameraMenuHidden()) action('View camera', isViewCamera: true),
         if (!isTerminalMenuHidden())
-          action('${translate('Terminal')} (beta)', isTerminal: true),
+          action('Terminal', isTerminal: true),
         if (isDesktop && !isTcpTunnelingMenuHidden())
           action('TCP tunneling', isTcpTunneling: true),
       ],
@@ -604,7 +604,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                                       ),
                                     if (!isTerminalMenuHidden())
                                       (
-                                        '${translate('Terminal')} (beta)',
+                                        'Terminal',
                                         () => onConnect(isTerminal: true)
                                       ),
                                     // `connect` routes this through the

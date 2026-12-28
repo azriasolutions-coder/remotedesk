@@ -2664,10 +2664,7 @@ class _KeyboardMenu extends StatelessWidget {
           continue;
         }
 
-        var text = translate(mode.menu);
-        if (mode.key == kKeyTranslateMode) {
-          text = '$text beta';
-        }
+        final text = translate(mode.menu);
         list.add(RdoMenuButton<String>(
           child: Text(text),
           value: mode.key,

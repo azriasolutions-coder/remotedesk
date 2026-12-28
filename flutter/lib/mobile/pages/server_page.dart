@@ -317,8 +317,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                 begin: Alignment.topRight,
                 end: Alignment.bottomLeft,
                 colors: [
-                  Color(0xffe242bc),
-                  Color(0xfff4727c),
+                  Color(0xff0B6556),
+                  Color(0xff073B36),
                 ],
               ),
             ),
@@ -407,7 +407,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                                 }
                               },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueAccent,
+                          backgroundColor: Colors.white,
+                          foregroundColor: MyTheme.accent,
                         ),
                         child: Text(
                           isButtonLocked
@@ -430,7 +431,8 @@ class ScamWarningDialogState extends State<ScamWarningDialog> {
                           Navigator.of(context).pop();
                         },
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blueAccent,
+                          backgroundColor: Colors.white,
+                          foregroundColor: MyTheme.accent,
                         ),
                         child: Text(
                           translate("Decline"),

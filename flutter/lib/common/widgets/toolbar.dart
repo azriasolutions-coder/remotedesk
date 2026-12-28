@@ -611,7 +611,7 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         !isTerminalMenuHidden()) {
       v.add(
         TTextMenu(
-            child: Text('${translate('Terminal')} (beta)'),
+            child: Text(translate('Terminal')),
             onPressed: () => connectWithToken(isTerminal: true)),
       );
     }

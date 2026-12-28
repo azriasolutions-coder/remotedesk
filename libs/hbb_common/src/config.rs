@@ -86,10 +86,12 @@ lazy_static::lazy_static! {
         HashMap::new()
     });
     // RemoteDesk: the RustDesk credit is shown in About, not as a "Powered by" line.
-    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([(
-        "hide-powered-by-me".to_owned(),
-        "Y".to_owned(),
-    )]));
+    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
+        ("hide-powered-by-me".to_owned(), "Y".to_owned()),
+        // Remote terminal: not tested in this product, so it is not offered in the menus.
+        ("hide-terminal-menu".to_owned(), "Y".to_owned()),
+        ("hide-toolbar-terminal".to_owned(), "Y".to_owned()),
+    ]));
 }
 
 #[cfg(target_os = "android")]

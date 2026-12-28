@@ -59,4 +59,12 @@ CI (`.github/workflows`)
 - Mobile settings: section titles use the theme primary colour.
 - CI: the Android workflow also builds and signs an AAB (`continue-on-error`, artifact only).
 
+## Changes (2026-12-28, build 8, version code 74)
+
+- Android: `minSdkVersion` 22 -> 24 (2026-12-18, version code 73).
+- Scam warning dialog: brand colours and readable buttons instead of the upstream pink and blue. Text unchanged.
+- Empty lists (recent, favourites, discovered, address book) and the log-folder tip: plain texts in English and Hebrew.
+- Bottom navigation: the selected tab uses the theme primary colour, readable in dark mode.
+- "(beta)" labels removed. The remote terminal is not tested in this product, so its menu entries are hidden (`hide-terminal-menu`, `hide-toolbar-terminal` in `BUILTIN_SETTINGS`). The code is unchanged.
+
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->
