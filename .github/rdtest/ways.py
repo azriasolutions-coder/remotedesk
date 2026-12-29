@@ -54,8 +54,9 @@ def prepare():
             if w.class_name().startswith("FLUTTER"): w.maximize(); w.set_focus()
         except Exception as e: print("window", e)
     time.sleep(3); items(); time.sleep(2); L = items(); print([x[0][:30] for x in L if x[0]][:40]); grab("settings-0")
-    s = [r for t, r in L if t == "Settings"]
-    if s: mouse.click(coords=(s[0].mid_point().x, s[0].mid_point().y)); time.sleep(5)
+    # the settings button beside "minimize" has no readable name
+    from ctypes import windll
+    mouse.click(coords=(windll.user32.GetSystemMetrics(0) - 95, 14)); time.sleep(6)
     items(); time.sleep(2); L = items(); grab("settings-1"); print([(x[0][:30], x[1].left, x[1].top) for x in L if x[0]][:60])
     r = [q for t, q in L if t in ("Light", "Dark", "Follow System")]
     result("settings window open for the remote click test", len(r) == 3, [(q.left, q.top, q.right, q.bottom) for q in r])

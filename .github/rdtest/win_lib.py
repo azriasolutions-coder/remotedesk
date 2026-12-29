@@ -22,6 +22,10 @@ def texts():
             for c in w.descendants():
                 s = (c.window_text() or "").strip()
                 if s and s not in o: o.append(s)
+                if c.element_info.control_type in ("Edit", "Document", "Text"):
+                    try: v = (c.legacy_properties().get("Value") or "").strip()
+                    except Exception: v = ""
+                    if v and v not in o: o.append(v)
         except Exception: pass
     return o
 def typ(s):
