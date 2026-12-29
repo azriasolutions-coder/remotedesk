@@ -1,0 +1,3 @@
+name: boot report
+description: TEST ONLY. Keeps this job's own upload address for the task that runs after the restart of the throwaway test computer.
+runs: { using: node24, main: index.js }

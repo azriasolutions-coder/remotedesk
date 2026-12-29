@@ -1,0 +1,79 @@
+# TEST ONLY, branch test/windows-installer. Two computers that stay on our relay while its server restarts. Publishes nothing.
+name: TEST relay watch
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+  BUILD_RUN: "52516679038"
+  RD_HOST: rs.remotedesk.co.il
+  RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
+jobs:
+  host:
+    if: contains(github.event.head_commit.message, '[watch]')
+    strategy: { fail-fast: false, matrix: { who: [watch] } }
+    env: { WHO: "${{ matrix.who }}" }
+    runs-on: "${{ contains(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - if: startsWith(matrix.who, 'up')
+        run: |
+          gh release download 1.5.5 -R rustdesk/rustdesk -p rustdesk-1.5.5-x86_64.exe -O exe/up.exe
+          want=$(gh release view 1.5.5 -R rustdesk/rustdesk --json assets --jq '.assets[]|select(.name=="rustdesk-1.5.5-x86_64.exe")|.digest')
+          got="sha256:$(sha256sum exe/up.exe | cut -d' ' -f1)"; echo "published $want, downloaded $got"; test "$want" = "$got"
+      - run: python .github/rdtest/nobody.py prepare
+      - run: python .github/rdtest/nobody.py seal
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "creds-${{ matrix.who }}", path: "creds", retention-days: 1 }
+      - if: endsWith(matrix.who, 'boot')
+        uses: ./.github/rdtest/boot-report
+      - if: endsWith(matrix.who, 'boot')
+        run: cd /c/rdboot && npm init -y > /dev/null && npm install --no-audit --no-fund --ignore-scripts @actions/artifact@2.3.2 2>&1 | tail -3
+      - run: python .github/rdtest/nobody.py stay
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+  from:
+    if: contains(github.event.head_commit.message, '[watch]')
+    strategy: { fail-fast: false, matrix: { who: [watch] } }
+    env: { WHO: "${{ matrix.who }}" }
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey(os.environ['WHO'])"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',1500) else 1)"
+      - run: python .github/rdtest/nobody_from.py a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "ready-${{ matrix.who }}", path: "ready", retention-days: 1 }
+      - run: python .github/rdtest/nobody_from.py watch
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "done-${{ matrix.who }}", path: done, retention-days: 1 }
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-from-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
