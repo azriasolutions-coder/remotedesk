@@ -2978,13 +2978,14 @@ pub fn is_disable_installation() -> bool {
 
 /// RemoteDesk: settings of the controlled computer that ship switched off.
 /// The user can turn each one on in Settings, and that choice is saved as "Y".
+/// The names are those of `libs/base/src/config/keys.rs`, which this crate cannot use.
 fn remotedesk_default_settings() -> HashMap<String, String> {
     [
-        keys::OPTION_ENABLE_TERMINAL,
-        keys::OPTION_ENABLE_TUNNEL,
-        keys::OPTION_ENABLE_CAMERA,
-        keys::OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION,
-        keys::OPTION_ENABLE_LAN_DISCOVERY,
+        "enable-terminal",
+        "enable-tunnel",
+        "enable-camera",
+        "allow-remote-config-modification",
+        "enable-lan-discovery",
     ]
     .iter()
     .map(|k| (k.to_string(), "N".to_owned()))
