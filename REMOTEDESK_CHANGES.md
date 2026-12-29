@@ -74,4 +74,12 @@ Windows installer (same day)
 - The service has a description, and Windows restarts it after a crash.
 - File names: `librustdesk.dll` -> `libremotedesk.dll` (Windows only), `RuntimeBroker_rustdesk.exe` -> `RuntimeBroker_remotedesk.exe`.
 
+Windows installer, second round (2026-12-29)
+- Uninstall asks whether to delete the ID, the permanent password and the settings too. The default is to keep them. `--uninstall --silent` keeps them and asks nothing, `--uninstall --silent --remove-data` deletes them. `QuietUninstallString` added. Folders of other Windows users of the computer are not touched.
+- The multi window plugin carried upstream file details, icon and window class name. They are replaced at build time (`res/remotedesk/brand_windows.py`), and the build fails if any exe or dll carries an upstream name in its version details. The legal credit stays.
+- The renamed copy of a Microsoft file (`RuntimeBroker_remotedesk.exe`) is no longer created. Only the topmost-window privacy helper used it, and that helper is not in our packages.
+- Privacy mode and virtual display menu items are offered only when the helper or driver they need is present. It is not in our packages, so they do not appear.
+- The controlled computer writes refused logins (wrong password, too many attempts) and the source address to its own local log.
+- The help tip beside "Control Remote Desktop" is removed. It described connecting through other servers.
+
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->

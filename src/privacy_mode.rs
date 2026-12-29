@@ -441,7 +441,11 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
     {
         let mut vec_impls = Vec::new();
 
-        if win_exclude_from_capture::is_supported() {
+        // RemoteDesk: offer a mode only when the helper or driver it needs is present.
+        // Otherwise the menu item cannot work, and a user could believe the screen is hidden.
+        if !win_topmost_window::is_helper_present() {
+            // Both "mode 1" variants need WindowInjection.dll.
+        } else if win_exclude_from_capture::is_supported() {
             vec_impls.push((
                 PRIVACY_MODE_IMPL_WIN_EXCLUDE_FROM_CAPTURE,
                 "privacy_mode_impl_mag_tip",
@@ -452,7 +456,10 @@ pub fn get_supported_privacy_mode_impl() -> Vec<(&'static str, &'static str)> {
             }
         }
 
-        if is_installed() && crate::platform::windows::is_self_service_running() {
+        if is_installed()
+            && crate::platform::windows::is_self_service_running()
+            && crate::virtual_display_manager::is_driver_bundled()
+        {
             vec_impls.push((
                 PRIVACY_MODE_IMPL_WIN_VIRTUAL_DISPLAY,
                 "privacy_mode_impl_virtual_display_tip",

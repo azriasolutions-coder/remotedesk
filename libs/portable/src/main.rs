@@ -351,6 +351,10 @@ mod win {
     }
 
     pub(super) fn copy_runtime_broker(dir: &Path) {
+        // Only the topmost-window privacy helper uses this copy, and it is not in our packages.
+        if !dir.join("WindowInjection.dll").exists() {
+            return;
+        }
         let src = RUNTIME_BROKER_EXE;
         let tgt = WIN_TOPMOST_INJECTED_PROCESS_EXE;
         let target_file = dir.join(tgt);

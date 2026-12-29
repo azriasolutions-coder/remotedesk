@@ -302,6 +302,7 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "For unattended access on Wayland, try DRM screen capture, or use X11 if it does not work."),
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
-        ("install-changes-tip", "The installation adds a Windows service that starts with the computer, a tray icon and a Windows Firewall rule, so this computer can be reached when nobody is next to it. No permanent password is set. You choose one later in Settings, Security. To remove everything: Windows Settings, Apps."),
+        ("install-changes-tip", "The installation adds a Windows service that starts with the computer, a tray icon and a Windows Firewall rule, so this computer can be reached when nobody is next to it. No permanent password is set. You choose one later in Settings, Security. To remove it: Windows Settings, Apps. You are asked there whether to delete the settings too."),
+        ("uninstall-data-question", "Do you also want to delete this computer's RemoteDesk ID, permanent password and settings?\n\nYes: they are deleted from this computer.\nNo: they stay, so a later installation uses the same ID and password.\nCancel: RemoteDesk is not uninstalled."),
     ].iter().cloned().collect();
 }

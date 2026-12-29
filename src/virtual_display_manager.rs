@@ -34,6 +34,20 @@ pub fn is_virtual_display_supported() -> bool {
     }
 }
 
+/// The virtual display driver is not part of the RemoteDesk packages.
+/// Menu items that need it are offered only when its files are next to the program.
+#[cfg(target_os = "windows")]
+pub fn is_driver_bundled() -> bool {
+    let inf = match IDD_IMPL {
+        IDD_IMPL_RUSTDESK => "RustDeskIddDriver\\RustDeskIddDriver.inf",
+        _ => "usbmmidd_v2\\usbmmIdd.inf",
+    };
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(inf).exists()))
+        .unwrap_or(false)
+}
+
 pub fn plug_in_headless() -> ResultType<()> {
     match IDD_IMPL {
         IDD_IMPL_RUSTDESK => rustdesk_idd::plug_in_headless(),
@@ -44,7 +58,7 @@ pub fn plug_in_headless() -> ResultType<()> {
 
 pub fn get_platform_additions() -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
-    if !crate::platform::windows::is_self_service_running() {
+    if !crate::platform::windows::is_self_service_running() || !is_driver_bundled() {
         return map;
     }
     map.insert("idd_impl".into(), serde_json::json!(IDD_IMPL));

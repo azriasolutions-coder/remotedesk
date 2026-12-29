@@ -247,7 +247,10 @@ pub fn core_main() -> Option<CoreMainAction> {
         {
             use crate::platform;
             if args[0] == "--uninstall" {
-                if let Err(err) = platform::uninstall_me(true) {
+                let Some(remove_data) = platform::uninstall_should_remove_data(&args) else {
+                    return None;
+                };
+                if let Err(err) = platform::uninstall_me(true, remove_data) {
                     log::error!("Failed to uninstall: {}", err);
                 }
                 return None;
