@@ -8,21 +8,22 @@ permissions:
   actions: read
 env:
   BUILD_RUN: "52445470018"
+  FINAL: "0"
   APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
 jobs:
   host:
-    strategy: { fail-fast: false, matrix: { who: [win, android] } }
+    strategy: { fail-fast: false, matrix: { who: [win, limit, android] } }
     runs-on: windows-2022
     timeout-minutes: 60
-    env: { HOLD_MIN: "35" }
+    env: { HOLD_MIN: "40", WHO: "${{ matrix.who }}" }
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { persist-credentials: false, sparse-checkout: .github }
-      - run: pip install -q pynacl pillow && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
       - run: python .github/rdtest/host.py install
       - run: python .github/rdtest/host.py seal ${{ matrix.who }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -42,7 +43,7 @@ jobs:
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { persist-credentials: false, sparse-checkout: .github }
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
       - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('win')"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -57,12 +58,37 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-win, path: out, retention-days: 7 }
+  limit:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('limit')"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: pub-limit, path: pub/limit, retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-limit','creds',900) else 1)"
+      - run: python .github/rdtest/win.py limit_a
+      - run: mkdir -p blocked && echo ok > blocked/x
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: blocked-limit, path: blocked, retention-days: 1 }
+      - run: python .github/rdtest/win.py limit_b
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: done-limit, path: done, retention-days: 1 }
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: evidence-limit, path: out, retention-days: 7 }
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { persist-credentials: false, sparse-checkout: .github }
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: |
           python3 -m venv ~/v && ~/v/bin/pip install -q pynacl pillow && echo "$HOME/v/bin" >> $GITHUB_PATH
           gh run download $APK_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D apk && sha256sum apk/*
@@ -71,7 +97,9 @@ jobs:
         run: |
           sudo chmod 666 /dev/kvm
           sdkmanager "emulator" "system-images;android-34;google_apis;x86_64" < /dev/null > sdk.log 2>&1 || { tail -20 sdk.log; exit 1; }
+          mkdir -p "$HOME/.android/avd"; export ANDROID_AVD_HOME="$HOME/.android/avd"
           echo no | avdmanager create avd -n p -k "system-images;android-34;google_apis;x86_64" -d pixel_5 --force
+          ls "$ANDROID_AVD_HOME"
           printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\nhw.ramSize=4096\n' >> ~/.android/avd/p.avd/config.ini
           nohup emulator -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emu.log 2>&1 &
           timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15

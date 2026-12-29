@@ -40,13 +40,44 @@ def get_id():
         o = sh([EXE, "--get-id"], 30)[1]; m = re.search(r"\b\d{6,12}\b", o)
         if m: return m[0]
         time.sleep(2)
+def data_dirs(): return snap()["data"] or []
+def host_log():
+    return "".join(open(p, encoding="utf8", errors="replace").read() for p in glob.glob(CFG + "/log/**/*.log", recursive=True))
+def gui_install():
+    # the way a person installs: open the file, read the window, press the button
+    from pywinauto import Desktop, mouse
+    from PIL import ImageGrab
+    os.makedirs(os.environ["APPDATA"] + "/RemoteDesk/config", exist_ok=True)
+    open(os.environ["APPDATA"] + "/RemoteDesk/config/RemoteDesk_local.toml", "w", encoding="utf8").write("[options]\nlang = 'he'\n")
+    subprocess.Popen(["exe\\RemoteDesk-install.exe"]); os.makedirs("out/screens", exist_ok=True); btn = None; seen = []
+    for _ in range(12):
+        time.sleep(5)
+        for w in Desktop(backend="uia").windows():
+            try:
+                if not w.class_name().startswith("FLUTTER"): continue
+                for c in w.descendants():
+                    s = (c.window_text() or "").strip()
+                    if s and s not in seen: seen.append(s)
+                    if s == "קבל והתקן": btn = c.rectangle()
+            except Exception: pass
+        if btn: break
+    ImageGrab.grab().save("out/screens/install-window.png"); open("out/install-window.txt", "w", encoding="utf8").write("\n".join(seen))
+    result("install window opens in Hebrew", bool(btn), seen[:12]); result("install window says what is added", any("שירות של Windows" in s and "לא נקבעת סיסמה קבועה" in s for s in seen), "")
+    result("no upstream name in the install window", not re.search("rustdesk", " ".join(seen), re.I), "")
+    if btn: mouse.click(coords=((btn.left + btn.right) // 2, (btn.top + btn.bottom) // 2))
+    time.sleep(6); ImageGrab.grab().save("out/screens/install-running.png")
 def install():
     os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
     result("sessions on this runner", None, sh("query session")[1])
-    t = time.time(); subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
+    t = time.time(); final = os.environ.get("FINAL") == "1"
+    if final and os.environ.get("WHO") == "android": gui_install()
+    else: subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
     while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
     s = svc(); result("service running, automatic, our name", s.startswith("Running|Auto|") and "RemoteDesk Service" in s and EXE in s, s + " | after %ds" % (time.time() - t))
-    time.sleep(8); b = snap(); d = diff(a, b); json.dump(d, open("out/installed-changes.json", "w"), indent=1)
+    time.sleep(8)
+    rc, o = sh([sys.executable, "res/remotedesk/brand_windows.py", "scan", APP, "exe"]); open("out/file-details.txt", "w", encoding="utf8").write(o)
+    result("version details of every exe and dll carry no upstream name", rc == 0, o.splitlines()[-3:])
+    b = snap(); d = diff(a, b); json.dump(d, open("out/installed-changes.json", "w"), indent=1)
     result("what the installer added", None, json.dumps(d))
     result("no upstream name in anything added", "rustdesk" not in json.dumps(d).lower(), "")
     result("no Windows policy changed", a["sas"] == b["sas"], "%r %r" % (a["sas"], b["sas"]))
@@ -85,13 +116,21 @@ def seal_all(who):
 def serve(who):
     from PIL import ImageGrab
     os.makedirs("out/screens", exist_ok=True); subprocess.Popen([sys.executable, ".github/rdtest/target.py"])
-    left, t, n = set(who), time.time(), 0
+    left, t, n, restarted = set(who), time.time(), 0, False
     while left and time.time() - t < 60 * int(os.environ.get("HOLD_MIN", "25")):
         try: ImageGrab.grab().save("out/screens/h%03d.jpg" % n, quality=55)
         except Exception as e: print("grab", e)
         n += 1; time.sleep(6)
+        if n % 3 == 0 and not restarted and any("blocked-" + w in artifacts() for w in who):
+            restarted = True; sh("net stop RemoteDesk"); time.sleep(3); sh("net start RemoteDesk"); print("service restarted to clear the block")
         if n % 3 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
+    log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
+    mine = {k: log.count(v) for k, v in kinds.items()}
+    for w in who:
+        if fetch("done-" + w, "done/" + w, 30) and os.path.exists("done/%s/refused.json" % w):
+            theirs = json.load(open("done/%s/refused.json" % w))
+            result("refusals: the service log agrees with the other computer (" + w + ")", None if os.environ.get("FINAL") != "1" else mine == theirs and mine["wrong"] > 0, "service log %s, other computer %s" % (mine, theirs))
     for p in glob.glob(os.path.expanduser("~/rd-send-*.bin")):
         b = open(p, "rb").read(); result("file received from the other computer is identical", hashlib.sha256(b).hexdigest()[:16] in p, "%s %d bytes" % (os.path.basename(p), len(b)))
     result("policy after the session", None, repr(snap()["sas"])); keep = re.compile(r"SAS|login|password|relay|punch|connection|session|error|direct|file", re.I); tot = 0
@@ -110,14 +149,41 @@ def direct():
     log = "".join(open(p, encoding="utf8", errors="replace").read() for p in glob.glob(os.environ["APPDATA"] + "/RemoteDesk/log/**/*.log", recursive=True))
     l = [re.sub(r"^.*?INFO ", "", x) for x in log.splitlines() if re.search(r"punch|used to establish|relay requested", x)]
     result("direct route on one computer", any("establish TCP" in x or "establish UDP" in x or "punch" in x and "used to" in x for x in l), " ; ".join(l).replace(d["id"], "<id>"))
+def box(answer):
+    # the uninstall question, answered with real keys. None: only read it
+    from pywinauto import Desktop, keyboard
+    from PIL import ImageGrab
+    for _ in range(30):
+        time.sleep(1)
+        w = [x for x in Desktop(backend="win32").windows(class_name="#32770") if x.window_text() == "RemoteDesk"]
+        if w: break
+    else: return ""
+    time.sleep(1); s = " | ".join(c.window_text() for c in w[0].children() if c.window_text()); ImageGrab.grab().save("out/screens/uninstall-question-%s.png" % answer.strip("{}")); w[0].set_focus()
+    keyboard.send_keys(answer); return s
 def uninstall():
-    a = json.load(open("before.json")); t = time.time()
-    subprocess.Popen([EXE, "--uninstall"])
+    a = json.load(open("before.json")); t = time.time(); final, who = os.environ.get("FINAL") == "1", os.environ.get("WHO"); remove = False
+    os.makedirs("out/screens", exist_ok=True)
+    if not final: subprocess.Popen([EXE, "--uninstall"])
+    elif who == "win":
+        subprocess.Popen([EXE, "--uninstall"]); s = box("{ESC}"); time.sleep(8); result("uninstall asks", "ID" in s or "מזהה" in s, s)
+        result("cancel leaves it installed", svc().startswith("Running") and os.path.exists(EXE), svc()[:12]); t = time.time()
+        subprocess.Popen([EXE, "--uninstall"]); s = box("{ENTER}"); result("Enter is the safe choice: keep the settings", bool(s), "")
+    elif who == "android":
+        remove = True; subprocess.Popen([EXE, "--uninstall"]); s = box("{TAB}{TAB}{ENTER}"); result("uninstall question in Hebrew", "מזהה" in s, s)
+    else:
+        i = get_id(); subprocess.Popen([EXE, "--uninstall", "--silent"])
+        while time.time() - t < 90 and (svc() or os.path.exists(EXE)): time.sleep(2)
+        time.sleep(5); result("silent uninstall keeps the settings", os.path.exists(CFG + "/config/RemoteDesk.toml") and not svc(), "")
+        subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240); time.sleep(20)
+        cfg = open(CFG + "/config/RemoteDesk.toml", encoding="utf8").read(); result("installed again: same ID, password still set", get_id() == i and bool(re.search(r"(?m)^password\s*=\s*'[^']+'", cfg)), "same ID: %s" % (get_id() == i))
+        remove = True; t = time.time(); subprocess.Popen([EXE, "--uninstall", "--silent", "--remove-data"])
     while time.time() - t < 90 and (svc() or os.path.exists(EXE)): time.sleep(2)
     time.sleep(6); d = diff(a, snap()); json.dump(d, open("out/after-uninstall.json", "w"), indent=1)
     data = d.pop("data", None); result("service removed", not svc(), "after %ds" % (time.time() - t))
     result("program folder removed", not os.path.exists(APP), ""); result("no process left", not procs(), [p[2] for p in procs()])
-    result("nothing else left behind", not d, json.dumps(d)); result("settings folders left", None, json.dumps(data))
+    result("nothing else left behind", not d, json.dumps(d)); left = (data or {}).get("added", [])
+    if final: result("settings " + ("deleted" if remove else "kept") + " as asked", (not left) if remove else CFG in left, json.dumps(left))
+    else: result("settings folders left", None, json.dumps(left))
     left = [p for p in glob.glob(CFG + "/config/*")]; result("files left in the service profile", None, [os.path.basename(p) for p in left])
 if __name__ == "__main__":
     f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall}[f]()

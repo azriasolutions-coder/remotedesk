@@ -5,7 +5,7 @@ from PIL import ImageGrab
 from pywinauto import Desktop, mouse, keyboard
 import pyperclip
 ctypes.windll.user32.SetProcessDPIAware()
-EXE = os.path.abspath("exe/RemoteDesk.exe"); N = [0]; D = unseal("win")
+EXE = os.path.abspath("exe/RemoteDesk.exe"); N = [0]; D = unseal("limit" if len(sys.argv) > 1 else "win")
 os.makedirs("out/screens", exist_ok=True)
 def shot(name): N[0] += 1; ImageGrab.grab().save("out/screens/c%02d-%s.png" % (N[0], name))
 def wins():
@@ -62,11 +62,68 @@ def drive(tag):
     keyboard.send_keys("^a"); time.sleep(.5); keyboard.send_keys("^c"); time.sleep(3)
     c = pyperclip.paste(); result(tag + ": copy from the remote computer back", "Hello123" in c and "שלום" in c, repr(c[:80]))
     keyboard.send_keys("{END}{ENTER}")
+def find(label):
+    for w in wins():
+        try:
+            for c in w.descendants():
+                if (c.window_text() or "").strip() == label: return c.rectangle()
+        except Exception: pass
+def click_on(label):
+    r = find(label)
+    if r: mouse.click(coords=((r.left + r.right) // 2, (r.top + r.bottom) // 2))
+    return bool(r)
+R = {"wrong": 0, "minute": 0, "total": 0}
+def state(wait=15):
+    # what the other computer answered, read from the window
+    t = time.time(); texts()
+    while time.time() - t < wait:
+        s = " ".join(texts())
+        if "Wrong password" in s: return "wrong"
+        if "1 minute later" in s: return "minute"
+        if "Too many wrong" in s: return "total"
+        if "encrypted connection" in s and "Password required" not in s: return "accepted"
+        time.sleep(.4)
+    return "unknown"
+def first_try(pw):
+    start("--connect", D["id"], "--password", pw, wait=7); a = state(25)
+    if a in R: R[a] += 1
+    return a
+def next_try(pw):
+    # the same window again: Retry, type, OK
+    if not click_on("Retry"): return "unknown"
+    for _ in range(20):
+        time.sleep(.3); ok = find("OK")
+        if ok: break
+    else: return "unknown"
+    mouse.click(coords=((ok.left + ok.right) // 2 - 86, (ok.top + ok.bottom) // 2 - 101)); time.sleep(.3); typ(pw); keyboard.send_keys("{ENTER}"); time.sleep(.8)
+    a = state(10)
+    if a in R: R[a] += 1
+    return a
+def save_refused():
+    import json; os.makedirs("done", exist_ok=True); json.dump(R, open("done/refused.json", "w"))
+def limit_a():
+    a = first_try(D["pw"]); result("control: the right password is not reported as refused", a == "accepted", a)
+    total, blocked_after, t = 0, None, time.time()
+    while time.time() - t < 900:
+        while time.gmtime().tm_sec > 3: time.sleep(.5)
+        m, a = time.gmtime().tm_min, first_try("Bad%dx" % total); n = 0
+        while a == "wrong":
+            n += 1; total += 1
+            if time.gmtime().tm_min != m and n > 1: break
+            a = next_try("Bad%dx" % total)
+        print("minute", m, "wrong tries", n, "then", a, "total", total, flush=True); shot("limit-%s" % a)
+        if a == "minute" and blocked_after is None:
+            blocked_after = n; result("limit in one minute", n <= 8, "blocked after %d wrong passwords in the same minute" % n)
+        if a == "total": break
+    result("limit in total", a == "total" and total <= 32, "blocked after %d wrong passwords, answer: %s" % (total, a))
+    time.sleep(65); a = first_try(D["pw"]); shot("limit-right-password"); result("after the total limit even the right password is refused", a == "total", a); save_refused()
+def limit_b():
+    time.sleep(75); a = first_try(D["pw"]); shot("limit-after-restart"); result("right password works again after the service restarted", a == "accepted", a); save_refused()
 def menu(label, tag):
     # right click on the session tab opens the actions menu
     r = remote_rect()
     if r is None: return False
-    mouse.right_click(coords=(r.left + 90, r.top + 16)); time.sleep(2); shot(tag + "-menu")
+    mouse.right_click(coords=(r.left + 90, r.top + 16)); time.sleep(2); probe(); shot(tag + "-menu")
     for w in wins():
         for c in w.descendants():
             if (c.window_text() or "").strip() == label:
@@ -74,10 +131,14 @@ def menu(label, tag):
     print("menu items:", dump(tag + "-menu")[:60]); return False
 def centre(y=.5):
     r = remote_rect(); mouse.click(coords=(r.left + r.width() // 2, r.top + int(r.height() * y)))
+if len(sys.argv) > 1:
+    {"limit_a": limit_a, "limit_b": limit_b}[sys.argv[1]](); kill(); print("failed checks:", FAILED); sys.exit(0)
+import hashlib
+b = os.urandom(3_000_000); mine = "rd-send-%s.bin" % hashlib.sha256(b).hexdigest()[:16]; open(os.path.expanduser("~/" + mine), "wb").write(b)
 start(wait=25); shot("main"); s = dump("main"); result("portable window opens", bool(s), s[:25])
 result("portable does not push an installation", not [x for x in s if re.search(r"\binstall", x, re.I)], "")
-start("--connect", D["id"], "--password", "wrong-" + D["pw"][:4], wait=22); shot("wrong"); s = dump("wrong")
-result("wrong password refused", any("Wrong Password" in x or "wrong password" in x.lower() for x in s), [x for x in s if "assword" in x][:5])
+a = first_try("wrong-" + D["pw"][:4]); shot("wrong"); result("wrong password refused", a == "wrong", a)
+a = first_try(D["pw"]); result("control: the right password is not reported as refused", a == "accepted", a); save_refused()
 start("--connect", D["id"], "--password", D["pw"], wait=25); drive("auto")
 print("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected", l, re.I))[-3000:].replace(D["id"], "<id>"))
 ok = menu("Insert Ctrl + Alt + Del", "sas"); time.sleep(5); shot("sas-after"); result("Ctrl+Alt+Del menu item clicked", ok, "")
@@ -89,25 +150,12 @@ for w in wins():
         try: w.maximize(); w.set_focus()
         except Exception as e: print(e)
 time.sleep(3)
-import hashlib
-b = os.urandom(3_000_000); mine = "rd-send-%s.bin" % hashlib.sha256(b).hexdigest()[:16]; open(os.path.expanduser("~/" + mine), "wb").write(b)
 mouse.click(coords=(304, 139)); time.sleep(2); typ("rd-send"); time.sleep(2); shot("files-filter")
 mouse.click(coords=(110, 253)); time.sleep(1); shot("files-selected"); mouse.click(coords=(317, 192)); time.sleep(12); shot("files-sent")
 mouse.click(coords=(690, 139)); time.sleep(2); typ("rd-recv"); time.sleep(2); mouse.click(coords=(494, 253)); time.sleep(1); shot("files-remote")
 mouse.click(coords=(461, 192)); time.sleep(12); shot("files-received"); s = dump("files")
 got = glob.glob(os.path.expanduser("~/rd-recv-*.bin")); same = [hashlib.sha256(open(p, "rb").read()).hexdigest()[:16] in p for p in got]
 result("file fetched from the remote computer is identical", bool(got) and all(same), [os.path.basename(p) for p in got])
-seen = None
-start("--connect", D["id"], "--password", "bad0", wait=15); probe()
-while time.gmtime().tm_sec > 2: time.sleep(.5)
-for i in range(1, 13):
-    mouse.click(coords=(605, 442)); time.sleep(1.2); typ("bad%d" % i); keyboard.send_keys("{ENTER}"); time.sleep(2); s = texts(); shot("try%d" % i); m = [x for x in s if re.search(r"1 minute|Too many", x)]
-    print("try", i, m or [x for x in s if "assword" in x][:2])
-    if m: seen = i; shot("limited"); break
-result("repeated wrong passwords are limited", seen is not None, "after %s more tries" % seen)
-if seen:
-    start("--connect", D["id"], "--password", D["pw"], wait=20); s = texts(); shot("limited-right"); result("right password during the wait", None, [x for x in s if "minute" in x][:2] or "accepted")
-    time.sleep(65); start("--connect", D["id"], "--password", D["pw"], wait=22); shot("after-wait"); result("right password works after the wait", remote_rect() is not None and not [x for x in texts() if "minute" in x], "")
 start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
 if ok:
     start("--connect", D["id"], "--password", D["pw"], wait=25); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
