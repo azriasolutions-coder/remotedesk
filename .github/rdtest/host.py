@@ -70,11 +70,16 @@ def install():
     os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
     result("sessions on this runner", None, sh("query session")[1])
     t = time.time(); final = os.environ.get("FINAL") == "1"
+    if "Windows 11" in ps("(Get-CimInstance Win32_OperatingSystem).Caption"):
+        # the runner image shows Microsoft's first-run privacy page over everything. It is not accepted here: page switched off by its own policy and its window closed
+        print(sh(r'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f')[1], ps("Get-Process | ? ProcessName -match 'WWAHost|CloudExperience|OOBE' | % { $_.ProcessName; Stop-Process -Id $_.Id -Force }")); time.sleep(10)
+        from PIL import ImageGrab
+        os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png")
     print(ps("$o=Get-CimInstance Win32_OperatingSystem; $o.Caption+' '+$o.Version+' '+$o.OSArchitecture+' boot '+$o.LastBootUpTime"))
     if final and os.environ.get("WHO") in ("android", "win11"):
         try: gui_install()
         except Exception as e: print("window install:", e)
-        time.sleep(30); result("installed from the window", bool(svc()), svc()[:12])
+        [time.sleep(5) for _ in range(36) if not svc()]; result("installed from the window", bool(svc()), svc()[:12])
     if not svc(): subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
     while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
     s = svc(); result("service running, automatic, our name", s.startswith("Running|Auto|") and "RemoteDesk Service" in s and EXE in s, s + " | after %ds" % (time.time() - t))
@@ -114,6 +119,12 @@ def install():
         for n, v in (("dontdisplaylastusername", 0), ("DontDisplayLockedUserId", 1), ("HideFastUserSwitching", 0)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
     rc, o = sh(["net", "user", os.environ["USERNAME"], osw]); result("throwaway Windows password for the lock screen test", rc == 0, "")
+    if os.environ.get("WHO") in ("win", "win11"):
+        k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+        for n, v in (("ConsentPromptBehaviorAdmin", 5), ("PromptOnSecureDesktop", 1)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
+        up = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(up); print(sh(["net", "user", "rdtest", up, "/add"])[0], sh(["net", "localgroup", "Administrators", "rdtest", "/add"])[0])
+        open("C:/Users/Public/uac1.ps1", "w").write("$c=New-Object Management.Automation.PSCredential('rdtest',(ConvertTo-SecureString '%s' -AsPlainText -Force)); Start-Process powershell -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\\Users\\Public\\uac2.ps1'" % up)
+        open("C:/Users/Public/uac2.ps1", "w").write("Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > C:\\Users\\Public\\uac-ok.txt'")
     b = os.urandom(3_000_000); open(os.path.expanduser("~/rd-recv-%s.bin" % hashlib.sha256(b).hexdigest()[:16]), "wb").write(b)
     json.dump({"id": i, "pw": pw, "os": osw}, open("creds.json", "w"))
 def seal_all(who):
@@ -138,6 +149,7 @@ def serve(who):
     result("clicks that arrived", bool([e for e in ev if e["kind"] == "click"]) if "limit" not in who else None, len([e for e in ev if e["kind"] == "click"]))
     result("text that arrived", None, txt[-1] if txt else "")
     if {"win", "win11"} & set(who): result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
+    if {"win", "win11"} & set(who): result("administrator prompt approved from the remote side", os.path.exists("C:/Users/Public/uac-ok.txt") and "S-1-16-12288" in open("C:/Users/Public/uac-ok.txt", errors="replace").read(), "elevated program ran: %s" % os.path.exists("C:/Users/Public/uac-ok.txt"))
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
     mine = {k: log.count(v) for k, v in kinds.items()}
     for w in who:
@@ -206,7 +218,9 @@ def restart():
     # a real restart of this computer. The job itself does not survive it, the other runner is the witness
     who = os.environ["WHO"]; ok = fetch("ready-" + who, "ready", 900); print("other computer connected before the restart:", ok)
     print(ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime"), sh("query session")[1], flush=True)
-    if ok: print(sh("shutdown /r /f /t 5"), flush=True); time.sleep(120)
+    if ok:
+        # sign the user out: nobody is signed in, like after a restart. The job is lost here too
+        s = ps("(Get-Process -Id $PID).SessionId"); print("signing out session", s, flush=True); print(sh("logoff " + s), flush=True); time.sleep(120)
 if __name__ == "__main__":
     f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall, "restart": restart}[f]()
     print("failed checks:", FAILED)

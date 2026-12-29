@@ -12,7 +12,10 @@ def hebrew(e):
     U.LoadKeyboardLayoutW.restype = wintypes.HKL; U.ActivateKeyboardLayout.argtypes = [wintypes.HKL, wintypes.UINT]
     log("layout", "hebrew %s" % bool(U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("0000040D", 1), 0)))
 def english(e): U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("00000409", 1), 0); log("layout", "english")
-r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
+def uac(e):
+    # a program that asks for administrator rights, started by a normal administrator user, as on a home computer
+    import subprocess; log("uac", "asked"); subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:/Users/Public/uac1.ps1"], creationflags=0x08000000)
+r.bind_all("<F9>", uac); r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
 last = {"text": "", "clip": "", "desk": "", "ptr": None}
 import ctypes
 from ctypes import wintypes

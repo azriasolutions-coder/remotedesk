@@ -136,15 +136,21 @@ def restart_a():
     a = first_try(D["pw"]); shot("before-restart"); result("connected before the restart", a == "accepted", a); kill()
     if a != "accepted": sys.exit(1)
     os.makedirs("ready", exist_ok=True); open("ready/x", "w").write("ok")
-def restart_b():
-    t, gone, back = time.time(), None, None
-    while time.time() - t < 1500 and back is None:
-        a = first_try(D["pw"]); s = " ".join(texts())[:160].replace(D["id"], "<id>"); n = int(time.time() - t); print("after %ds: %s | %s" % (n, a, s.replace("\n", " ")), flush=True)
+def back_after(limit, need_gone):
+    t, gone = time.time(), None
+    while time.time() - t < limit:
+        a = first_try(D["pw"]); s = " ".join(texts())[:200].replace(D["id"], "<id>").replace("\n", " "); n = int(time.time() - t); print("after %ds: %s | %s" % (n, a, s), flush=True)
         if a != "accepted" and gone is None: gone = n; shot("offline")
-        if a == "accepted" and gone is not None: back = n
-        if back is None: time.sleep(10)
-    result("computer went away during the restart", gone is not None, "after %ss" % gone); shot("after-restart"); result("reachable again after a real restart, nobody touched it", back is not None, "after %ss" % back)
-    if back is not None: centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(8); shot("after-restart-key")
+        if a == "accepted" and (gone is not None or not need_gone): return n, gone
+        time.sleep(8)
+    shot("never-back"); return None, gone
+def restart_b():
+    time.sleep(45); n, _ = back_after(420, False); shot("nobody-signed-in"); result("reachable after the user was signed out", n is not None, "after %ss" % n)
+    if n is None: return
+    centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(10); shot("sign-in-screen"); typ(D["os"]); time.sleep(1); shot("sign-in-typed"); keyboard.send_keys("{ENTER}"); time.sleep(25); shot("sign-in-1")
+    keyboard.send_keys("{ENTER}"); time.sleep(8); shot("sign-in-again"); typ(D["os"]); time.sleep(1); keyboard.send_keys("{ENTER}"); time.sleep(45); shot("signed-in")
+    ok = menu("Restart remote device", "restart"); time.sleep(3); texts(); time.sleep(1); shot("restart-question"); c = click_on("OK"); time.sleep(5); shot("restart-asked"); print("restart menu", ok, "confirmed", c)
+    n, gone = back_after(900, True); shot("after-restart"); result("computer went away during the restart", gone is not None, "after %ss" % gone); result("reachable again after a real restart", n is not None, "after %ss" % n)
 def centre(y=.5):
     r = remote_rect(); mouse.click(coords=(r.left + r.width() // 2, r.top + int(r.height() * y)))
 if len(sys.argv) > 1:
@@ -160,6 +166,7 @@ print("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch
 ok = menu("Insert Ctrl + Alt + Del", "sas"); time.sleep(5); shot("sas-after"); result("Ctrl+Alt+Del menu item clicked", ok, "")
 if ok: keyboard.send_keys("{ESC}"); time.sleep(4); shot("sas-escaped")
 start("--connect", D["id"], "--password", D["pw"], "--relay", wait=25); drive("relay")
+keyboard.send_keys("{F9}"); time.sleep(35); shot("uac-prompt"); keyboard.send_keys("%y"); time.sleep(12); shot("uac-after")
 start("--file-transfer", D["id"], "--password", D["pw"], wait=25)
 for w in wins():
     if "File Transfer" in (w.window_text() or "") or D["id"] in (w.window_text() or "").replace(" ", ""):
