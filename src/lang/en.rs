@@ -302,5 +302,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("wayland-drm-tip", "For unattended access on Wayland, try DRM screen capture, or use X11 if it does not work."),
         ("login-wayland-drm-tip", "To access the Wayland login screen, try DRM screen capture or switch it to X11."),
         ("unicode-input-tip", "Capture Unicode text sent by tools such as KeePassXC Auto-Type. Requires input source 1."),
+        ("install-changes-tip", "The installation adds a Windows service that starts with the computer, a tray icon and a Windows Firewall rule, so this computer can be reached when nobody is next to it. No permanent password is set. You choose one later in Settings, Security. To remove everything: Windows Settings, Apps."),
     ].iter().cloned().collect();
 }

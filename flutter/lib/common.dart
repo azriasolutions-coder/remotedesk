@@ -4345,6 +4345,10 @@ String remoteDeskPrivacyUrl() {
       : kRemoteDeskPrivacyUrl;
 }
 
+// RemoteDesk: the terms page sits next to the privacy page.
+String remoteDeskTermsUrl() =>
+    remoteDeskPrivacyUrl().replaceFirst('privacy.html', 'terms.html');
+
 // RemoteDesk: the open source credit required by the AGPL lives here, opened from About.
 void showOpenSourceLicenses() {
   gFFI.dialogManager.show((setState, close, context) {

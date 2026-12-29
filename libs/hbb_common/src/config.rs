@@ -79,12 +79,7 @@ lazy_static::lazy_static! {
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
-    // RemoteDesk: the Windows build is portable only, so the "Install" prompt is disabled.
-    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(if cfg!(windows) {
-        HashMap::from([("disable-installation".to_owned(), "Y".to_owned())])
-    } else {
-        HashMap::new()
-    });
+    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     // RemoteDesk: the RustDesk credit is shown in About, not as a "Powered by" line.
     pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
         ("hide-powered-by-me".to_owned(), "Y".to_owned()),

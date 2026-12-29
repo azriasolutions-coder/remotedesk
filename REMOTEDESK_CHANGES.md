@@ -67,4 +67,11 @@ CI (`.github/workflows`)
 - Bottom navigation: the selected tab uses the theme primary colour, readable in dark mode.
 - "(beta)" labels removed. The remote terminal is not tested in this product, so its menu entries are hidden (`hide-terminal-menu`, `hide-toolbar-terminal` in `BUILTIN_SETTINGS`). The code is unchanged.
 
+Windows installer (same day)
+- `disable-installation` removed. The Windows workflow now produces two names of the same program: `RemoteDesk.exe` (portable, does not offer installation) and `RemoteDesk-install.exe` (opens the install window).
+- Install window: states what is added (service, tray icon, firewall rule) and that no permanent password is set; links to our terms; the printer option is not offered because the driver is not included.
+- Publisher in the installed-apps list: AzriaSolutions. The installer no longer sets the `SoftwareSASGeneration` policy, which the uninstaller did not restore; `send_sas` sets it only for the moment of use.
+- The service has a description, and Windows restarts it after a crash.
+- File names: `librustdesk.dll` -> `libremotedesk.dll` (Windows only), `RuntimeBroker_rustdesk.exe` -> `RuntimeBroker_remotedesk.exe`.
+
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->

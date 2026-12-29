@@ -1,6 +1,6 @@
-# RemoteDesk (AzriaSolutions) - Windows x64 portable exe (unsigned).
+# RemoteDesk (AzriaSolutions) - Windows x64 portable file and installer (unsigned).
 # Adapted from the build-for-windows-flutter job of upstream .github/workflows/flutter-build.yml (RustDesk 1.5.5).
-# Manual trigger only. One target, no installer/MSI, no driver downloads, no signing. Publishes nothing.
+# Manual trigger only. One target, no MSI, no driver downloads, no signing. Publishes nothing.
 name: RemoteDesk Windows portable
 
 on:
@@ -212,7 +212,7 @@ jobs:
             ls -l ./libs/portable/Runner.res;
           fi
 
-      - name: Build portable RemoteDesk.exe (single file, no install)
+      - name: Build RemoteDesk.exe (portable) and RemoteDesk-install.exe (installer)
         shell: bash
         run: |
           # The app expects its own executable to be named <AppName>.exe.
@@ -224,13 +224,15 @@ jobs:
           popd
           mkdir -p ./out
           mv ./target/release/rustdesk-portable-packer.exe ./out/RemoteDesk.exe
+          # Same program. A name that ends with "install.exe" opens the install window.
+          cp ./out/RemoteDesk.exe ./out/RemoteDesk-install.exe
           ls -l ./out
-          sha256sum ./out/RemoteDesk.exe
+          sha256sum ./out/*.exe
 
-      - name: Upload portable exe (workflow artifact only, nothing is published)
+      - name: Upload both files (workflow artifact only, nothing is published)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: remotedesk-${{ env.VERSION }}-windows-x64-portable
-          path: out/RemoteDesk.exe
+          name: remotedesk-${{ env.VERSION }}-windows-x64
+          path: out/*.exe
           retention-days: 14
           if-no-files-found: error

@@ -210,8 +210,10 @@ class _InstallPageBodyState extends State<_InstallPageBody>
               Option(startmenu, label: 'Create start menu shortcuts')
                   .marginOnly(bottom: 7),
               Option(desktopicon, label: 'Create desktop icon')
-                  .marginOnly(bottom: 7),
-              Option(printer, label: 'Install {$appName} Printer'),
+                  .marginOnly(bottom: 14),
+              // RemoteDesk: the printer driver is not part of this build, so it is
+              // not offered. Say plainly what the installation changes.
+              Text(translate('install-changes-tip')).marginOnly(bottom: 7),
               Container(
                   padding: EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -233,9 +235,9 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                           InkWell(
                             hoverColor: Colors.transparent,
                             onTap: () =>
-                                launchUrlString(remoteDeskPrivacyUrl()),
+                                launchUrlString(remoteDeskTermsUrl()),
                             child: Tooltip(
-                              message: remoteDeskPrivacyUrl(),
+                              message: remoteDeskTermsUrl(),
                               child: Row(children: [
                                 Icon(Icons.launch_outlined, size: 16)
                                     .marginOnly(right: 5),

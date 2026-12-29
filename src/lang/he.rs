@@ -840,5 +840,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("Enable Unicode input", "אפשר קלט Unicode"),
         ("unicode-input-tip", "לכידת טקסט Unicode שנשלח מכלים כגון KeePassXC Auto-Type. נדרש מקור קלט 1."),
         ("Remote terminal access requires an active desktop session", "כדי לגשת למסוף מרחוק נדרשת הפעלת שולחן עבודה פעילה"),
+        ("install-changes-tip", "ההתקנה מוסיפה שירות של Windows שעולה עם המחשב, סמל ליד השעון וכלל בחומת האש של Windows, כדי שאפשר יהיה להתחבר למחשב גם כשאף אחד לא יושב לידו. לא נקבעת סיסמה קבועה, אתם בוחרים אותה אחר כך בהגדרות, תחת אבטחה. להסרה: הגדרות Windows, אפליקציות."),
     ].iter().cloned().collect();
 }

@@ -99,12 +99,34 @@ inline DWORD InstallService(const wchar_t* name, const wchar_t* executable,
   }
   ServiceHandle service(
       CreateServiceW(manager.get(), name, display_name.c_str(),
-                     SERVICE_START | DELETE, SERVICE_WIN32_OWN_PROCESS,
+                     SERVICE_START | SERVICE_CHANGE_CONFIG | DELETE,
+                     SERVICE_WIN32_OWN_PROCESS,
                      SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
                      binary_path.c_str(), nullptr,
                      nullptr, nullptr, nullptr, nullptr),
       CloseServiceHandle);
   const bool created = service != nullptr;
+  if (created) {
+    // RemoteDesk: describe the service, and let Windows restart it after a crash
+    // so an unattended computer stays reachable. Deleted together with the service.
+    wchar_t text[] =
+        L"Lets you reach this computer remotely with RemoteDesk, by AzriaSolutions.";
+    SERVICE_DESCRIPTIONW description = {text};
+    SC_ACTION actions[] = {{SC_ACTION_RESTART, 5000},
+                           {SC_ACTION_RESTART, 15000},
+                           {SC_ACTION_RESTART, 60000}};
+    SERVICE_FAILURE_ACTIONSW failure = {};
+    failure.dwResetPeriod = 24 * 60 * 60;
+    failure.cActions = 3;
+    failure.lpsaActions = actions;
+    if (!ChangeServiceConfig2W(service.get(), SERVICE_CONFIG_DESCRIPTION,
+                               &description) ||
+        !ChangeServiceConfig2W(service.get(), SERVICE_CONFIG_FAILURE_ACTIONS,
+                               &failure)) {
+      std::fwprintf(stderr, L"Failed to configure service: Windows error %lu\n",
+                    GetLastError());
+    }
+  }
   // --after-install can reuse a registration. Preserve its executable and
   // account, as the previous create-then-start script did.
   if (!service && GetLastError() == ERROR_SERVICE_EXISTS) {
