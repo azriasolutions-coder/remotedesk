@@ -1,0 +1,30 @@
+# TEST ONLY. A window on the controlled computer that records what really arrives: clicks, text, clipboard.
+import json, time, tkinter as tk
+F = open("out/target.jsonl", "a", encoding="utf8", buffering=1)
+def log(kind, v): F.write(json.dumps({"t": round(time.time(), 1), "kind": kind, "v": v}, ensure_ascii=False) + "\n")
+r = tk.Tk(); r.title("rd-target"); r.attributes("-fullscreen", True); r.attributes("-topmost", True)
+n = [0]
+def click(e): n[0] += 1; log("click", [e.x_root, e.y_root, n[0]]); b.config(text="CLICKS %d" % n[0])
+b = tk.Label(r, text="CLICK AREA", font=("Arial", 40), bg="#073B36", fg="white"); b.bind("<Button-1>", click)
+b.place(relx=0, rely=0, relwidth=1, relheight=.5)
+x = tk.Text(r, font=("Arial", 28), bg="white"); x.place(relx=0, rely=.5, relwidth=1, relheight=.5)
+last = {"text": "", "clip": "", "desk": ""}
+import ctypes
+from ctypes import wintypes
+U = ctypes.WinDLL("user32", use_last_error=True); U.OpenInputDesktop.restype = wintypes.HANDLE
+U.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]; U.CloseDesktop.argtypes = [wintypes.HANDLE]
+def input_desktop():
+    # "Default" = the normal desktop. The secure desktop (Ctrl+Alt+Del, lock screen, UAC) is "Winlogon" or refused.
+    h = U.OpenInputDesktop(0, False, 1)
+    if not h: return "refused %d" % ctypes.get_last_error()
+    b = ctypes.create_unicode_buffer(64); U.GetUserObjectInformationW(h, 2, b, 128, None); U.CloseDesktop(h); return b.value
+def poll():
+    s = x.get("1.0", "end-1c")
+    if s != last["text"]: last["text"] = s; log("text", s)
+    try: c = r.clipboard_get()
+    except Exception: c = ""
+    if c != last["clip"]: last["clip"] = c; log("clip", c[:200])
+    k = input_desktop()
+    if k != last["desk"]: last["desk"] = k; log("desktop", k)
+    r.after(500, poll)
+log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); poll(); r.mainloop()

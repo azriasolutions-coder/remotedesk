@@ -1,0 +1,55 @@
+# TEST ONLY, branch test/windows-installer. Installs our own build on throwaway runners and checks it. Publishes nothing.
+name: TEST installer
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  BUILD_RUN: "52445470018"
+  GH_TOKEN: ${{ github.token }}
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+jobs:
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 50
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: .github }
+      - run: pip install -q pynacl pillow && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - run: python .github/rdtest/host.py install
+      - run: python .github/rdtest/host.py seal win
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: creds, path: creds, retention-days: 1 }
+      - run: python .github/rdtest/host.py serve win
+      - if: always()
+        run: python .github/rdtest/host.py uninstall
+      - if: always()
+        run: cat out/results.txt
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: evidence-host, path: out, retention-days: 7 }
+  win:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: .github }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('win')"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: pub-win, path: pub/win, retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds','creds',900) else 1)"
+      - run: python .github/rdtest/win.py
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: done-win, path: done, retention-days: 1 }
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: evidence-win, path: out, retention-days: 7 }

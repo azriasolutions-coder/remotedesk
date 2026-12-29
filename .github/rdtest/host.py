@@ -1,0 +1,111 @@
+# TEST ONLY. The controlled computer: install, check the service, serve a session, uninstall, check what is left.
+import glob, json, os, re, secrets, string, subprocess, sys, time
+from common import *
+APP = r"C:\Program Files\RemoteDesk"; EXE = APP + r"\RemoteDesk.exe"
+CFG = r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RemoteDesk"
+SNAP = r'''
+$o=[ordered]@{}
+$o.services=@(Get-CimInstance Win32_Service | % Name | sort)
+$o.uninstall=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' | % { Get-ChildItem $_ -EA Ignore } | % Name | sort)
+$o.hkcr=@(Get-ChildItem Registry::HKEY_CLASSES_ROOT -EA Ignore | ? PSChildName -match 'rustdesk|remotedesk' | % Name)
+$o.firewall=@(Get-NetFirewallRule -EA Ignore | ? DisplayName -match 'rustdesk|remotedesk' | % { $_.DisplayName+' '+$_.Direction })
+$o.startup=@(Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup","$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup" -EA Ignore | % Name)
+$o.startmenu=@(Get-ChildItem "$env:ProgramData\Microsoft\Windows\Start Menu\Programs" -Recurse -EA Ignore | % FullName | ? { $_ -match 'desk' } )
+$o.desktop=@(Get-ChildItem "$env:PUBLIC\Desktop" -EA Ignore | % Name)
+$o.run=@('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run','HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' | % { (Get-Item $_ -EA Ignore).Property })
+$o.programfiles=@(Get-ChildItem 'C:\Program Files','C:\Program Files (x86)' -EA Ignore | % FullName)
+$o.tasks=@(Get-ScheduledTask -EA Ignore | ? TaskName -match 'rustdesk|remotedesk' | % TaskName)
+$o.sas=[string](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -EA Ignore).SoftwareSASGeneration
+$o.data=@("$env:APPDATA\RemoteDesk","$env:LOCALAPPDATA\RemoteDesk","$env:ProgramData\RemoteDesk","C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RemoteDesk","C:\Windows\System32\config\systemprofile\AppData\Roaming\RemoteDesk" | ? { Test-Path $_ })
+$o | ConvertTo-Json -Depth 4 -Compress'''
+def snap(): return json.loads(ps(SNAP, 240))
+def diff(a, b):
+    out = {}
+    for k in b:
+        x, y = a.get(k) or [], b.get(k) or []
+        if isinstance(y, str) or isinstance(x, str):
+            if x != y: out[k] = "%r -> %r" % (x, y)
+        else:
+            x, y = ([x] if not isinstance(x, list) else x), ([y] if not isinstance(y, list) else y)
+            add, rem = [i for i in y if i not in x], [i for i in x if i not in y]
+            if add or rem: out[k] = {"added": add, "removed": rem}
+    return out
+def svc(): return ps("$s=Get-CimInstance Win32_Service -Filter \"Name='RemoteDesk'\"; if($s){$s.State+'|'+$s.StartMode+'|'+$s.StartName+'|'+$s.DisplayName+'|'+$s.PathName+'|'+$s.Description+'|'+$s.ProcessId}")
+def procs():
+    o = ps("Get-CimInstance Win32_Process -Filter \"Name='RemoteDesk.exe'\" | % { [string]$_.ProcessId+'|'+$_.SessionId+'|'+$_.CommandLine }")
+    return [l.split("|", 2) for l in o.splitlines() if l.count("|") >= 2]
+def pid(flag): return next((p[0] for p in procs() if p[2].strip().endswith(flag)), None)
+def get_id():
+    for _ in range(20):
+        o = sh([EXE, "--get-id"], 30)[1]; m = re.search(r"\b\d{6,12}\b", o)
+        if m: return m[0]
+        time.sleep(2)
+def install():
+    os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
+    result("sessions on this runner", None, sh("query session")[1])
+    t = time.time(); subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
+    while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
+    s = svc(); result("service running, automatic, our name", s.startswith("Running|Auto|") and "RemoteDesk Service" in s and EXE in s, s + " | after %ds" % (time.time() - t))
+    time.sleep(8); b = snap(); d = diff(a, b); json.dump(d, open("out/installed-changes.json", "w"), indent=1)
+    result("what the installer added", None, json.dumps(d))
+    result("no upstream name in anything added", "rustdesk" not in json.dumps(d).lower(), "")
+    result("no Windows policy changed", a["sas"] == b["sas"], "%r %r" % (a["sas"], b["sas"]))
+    files = [os.path.relpath(p, APP) for p in glob.glob(APP + "/**/*", recursive=True) if os.path.isfile(p)]
+    result("no file name with the upstream name", not [f for f in files if "rustdesk" in f.lower()], "%d files; %s" % (len(files), [f for f in files if "rustdesk" in f.lower()]))
+    result("uninstall entry", None, ps("Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\RemoteDesk' | select DisplayName,Publisher,DisplayVersion,InstallLocation,UninstallString | ConvertTo-Json -Compress"))
+    result("version info of our files", None, ps("Get-ChildItem '%s\\*' -Include *.exe,*.dll | %% { $v=$_.VersionInfo; $_.Name+': '+$v.ProductName+' / '+$v.CompanyName }" % APP))
+    reg = [l for k in (r"HKLM\SOFTWARE\RemoteDesk", r"HKCR\remotedesk", r"HKCR\.remotedesk", r"HKLM\SYSTEM\CurrentControlSet\Services\RemoteDesk", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RemoteDesk") for l in sh('reg query "%s" /s' % k)[1].splitlines() if "rustdesk" in l.lower()]
+    result("no upstream name in our registry keys", not reg, reg)
+    result("service recovery after a crash", "RESTART" in sh("sc qfailure RemoteDesk")[1], sh("sc qfailure RemoteDesk")[1])
+    result("processes", None, [p[1:] for p in procs()])
+    i = get_id(); result("computer has an ID", bool(i), "%d digits" % len(i or "")); mask(i or "none")
+    cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
+    result("no permanent password by default", bool(cfg) and not re.search(r"(?m)^password\s*=\s*'[^']+'", cfg), "config found: %s, password line: %s" % (bool(cfg), bool(re.search(r"(?m)^password\s*=", cfg))))
+    old = pid("--server"); sh(["taskkill", "/F", "/PID", str(old)]); t = time.time()
+    while time.time() - t < 60 and pid("--server") in (None, old): time.sleep(1)
+    result("main process killed: service starts it again", pid("--server") not in (None, old), "new process after %ds" % (time.time() - t))
+    old = pid("--service"); sh(["taskkill", "/F", "/PID", str(old)]); t = time.time()
+    while time.time() - t < 60 and pid("--service") in (None, old): time.sleep(1)
+    time.sleep(5); result("service process killed: Windows starts it again", pid("--service") not in (None, old) and svc().startswith("Running"), "new process after %ds, %s" % (time.time() - t, svc()[:12]))
+    sh("net stop RemoteDesk"); time.sleep(3); st = svc()[:7]; gone = pid("--server") is None; sh("net start RemoteDesk"); time.sleep(8)
+    result("same ID after service stop and start", get_id() == i, "stopped state: %s, main process gone while stopped: %s" % (st, gone))
+    ab = string.ascii_letters + string.digits; pw = "".join(secrets.choice(ab) for _ in range(14)) + "7aZ"; mask(pw)
+    o = sh([EXE, "--password", pw])[1]; result("permanent password set from an administrator command", "Done" in o, o.replace(pw, "***"))
+    cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
+    result("password is not stored as plain text", pw not in cfg, "")
+    osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
+    rc, o = sh(["net", "user", os.environ["USERNAME"], osw]); result("throwaway Windows password for the lock screen test", rc == 0, "")
+    json.dump({"id": i, "pw": pw, "os": osw}, open("creds.json", "w"))
+def seal_all(who):
+    d = json.load(open("creds.json")); [mask(v) for v in d.values()]
+    for w in who:
+        ok = fetch("pub-" + w, "pubs/" + w, 240); result("controller ready: " + w, ok)
+        if ok: seal(w, d)
+def serve(who):
+    from PIL import ImageGrab
+    os.makedirs("out/screens", exist_ok=True); subprocess.Popen([sys.executable, ".github/rdtest/target.py"])
+    left, t, n = set(who), time.time(), 0
+    while left and time.time() - t < 60 * int(os.environ.get("HOLD_MIN", "25")):
+        try: ImageGrab.grab().save("out/screens/h%03d.jpg" % n, quality=55)
+        except Exception as e: print("grab", e)
+        n += 1; time.sleep(6)
+        if n % 3 == 0: left -= {w for w in left if "done-" + w in artifacts()}
+    result("controllers finished", not left, "still open: %s" % sorted(left))
+    result("policy after the session", None, repr(snap()["sas"])); keep = re.compile(r"SAS|login|password|relay|punch|connection|session|error|direct|file", re.I); tot = 0
+    with open("out/host-log.txt", "w", encoding="utf8") as f:
+        for p in glob.glob(CFG + "/log/**/*.log", recursive=True):
+            for l in open(p, encoding="utf8", errors="replace"):
+                if keep.search(l): f.write(os.path.basename(os.path.dirname(p)) + " " + l); tot += 1
+    result("host log lines kept", None, tot)
+def uninstall():
+    a = json.load(open("before.json")); t = time.time()
+    subprocess.Popen([EXE, "--uninstall"])
+    while time.time() - t < 90 and (svc() or os.path.exists(EXE)): time.sleep(2)
+    time.sleep(6); d = diff(a, snap()); json.dump(d, open("out/after-uninstall.json", "w"), indent=1)
+    data = d.pop("data", None); result("service removed", not svc(), "after %ds" % (time.time() - t))
+    result("program folder removed", not os.path.exists(APP), ""); result("no process left", not procs(), [p[2] for p in procs()])
+    result("nothing else left behind", not d, json.dumps(d)); result("settings folders left", None, json.dumps(data))
+    left = [p for p in glob.glob(CFG + "/config/*")]; result("files left in the service profile", None, [os.path.basename(p) for p in left])
+if __name__ == "__main__":
+    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "uninstall": uninstall}[f]()
+    print("failed checks:", FAILED)
