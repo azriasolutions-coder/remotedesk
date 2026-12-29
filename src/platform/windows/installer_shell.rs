@@ -15,7 +15,8 @@ use windows::{
         System::{Com, SystemInformation, Threading},
         UI::{
             Shell::{
-                self, FOLDERID_ProgramData, FOLDERID_Public, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+                self, FOLDERID_LocalAppData, FOLDERID_ProgramData, FOLDERID_Public,
+                FOLDERID_RoamingAppData, SHGetKnownFolderPath, KF_FLAG_DEFAULT,
             },
             WindowsAndMessaging,
         },
@@ -113,6 +114,14 @@ pub(super) fn get_system_executable(relative_path: &str) -> ResultType<PathBuf> 
     let mut path = PathBuf::from(OsString::from_wide(&buffer));
     path.push(relative_path);
     Ok(path)
+}
+
+/// Roaming and local application data of the user who runs this process.
+pub(super) fn get_user_data_folders() -> ResultType<Vec<PathBuf>> {
+    Ok(vec![
+        get_known_folder(&FOLDERID_RoamingAppData)?,
+        get_known_folder(&FOLDERID_LocalAppData)?,
+    ])
 }
 
 pub(super) fn get_known_folder(id: &windows::core::GUID) -> ResultType<PathBuf> {

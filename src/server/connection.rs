@@ -3223,6 +3223,7 @@ impl Connection<'_> {
                     return true;
                 }
                 if !self.validate_password(allow_logon_screen_password) {
+                    log::warn!("Login refused: wrong password, ip={}", self.ip);
                     self.update_failure_with_scope(failure, false, 0, FailureScope::Default);
                     self.check_update_temporary_password(false);
                     self.send_login_error(crate::client::LOGIN_MSG_PASSWORD_WRONG)
@@ -4734,6 +4735,7 @@ impl Connection<'_> {
             .unwrap_or((0, 0, 0));
 
         let res = if failure.2 > 30 {
+            log::warn!("Login refused: too many wrong attempts in total, ip={}", self.ip);
             self.send_login_error("Too many wrong attempts").await;
             self.post_alarm_audit(
                 AlarmAuditType::ExceedThirtyAttempts,
@@ -4745,6 +4747,7 @@ impl Connection<'_> {
             );
             false
         } else if time == failure.0 && failure.1 > 6 {
+            log::warn!("Login refused: too many wrong attempts in this minute, ip={}", self.ip);
             self.send_login_error("Please try 1 minute later").await;
             self.post_alarm_audit(
                 AlarmAuditType::SixAttemptsWithinOneMinute,

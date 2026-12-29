@@ -144,6 +144,9 @@ jobs:
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
 
+      - name: Our name and icon on the multi window plugin
+        run: python3 res/remotedesk/brand_windows.py plugin
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
@@ -217,6 +220,7 @@ jobs:
         run: |
           # The app expects its own executable to be named <AppName>.exe.
           mv ./rustdesk/rustdesk.exe ./rustdesk/RemoteDesk.exe
+          python3 res/remotedesk/brand_windows.py scan rustdesk
           sed -i '/dpiAware/d' res/manifest.xml
           pushd ./libs/portable
           pip3 install -r requirements.txt
@@ -226,6 +230,7 @@ jobs:
           mv ./target/release/rustdesk-portable-packer.exe ./out/RemoteDesk.exe
           # Same program. A name that ends with "install.exe" opens the install window.
           cp ./out/RemoteDesk.exe ./out/RemoteDesk-install.exe
+          python3 res/remotedesk/brand_windows.py scan out
           ls -l ./out
           sha256sum ./out/*.exe
 

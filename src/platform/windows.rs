@@ -1528,8 +1528,9 @@ pub fn copy_exe_cmd(src_exe: &str, exe: &str, path: &str) -> ResultType<String> 
     Ok(format!(
         "
         {main_exe}
-        copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"
+        if exist \"{path}\\{helper_dll}\" copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"
         ",
+        helper_dll = win_topmost_window::HELPER_DLL,
         ORIGIN_PROCESS_EXE = win_topmost_window::ORIGIN_PROCESS_EXE,
         broker_exe = win_topmost_window::INJECTED_PROCESS_EXE,
     ))
@@ -1829,6 +1830,7 @@ reg add {subkey} /f /v VersionMajor /t REG_DWORD /d {version_major}
 reg add {subkey} /f /v VersionMinor /t REG_DWORD /d {version_minor}
 reg add {subkey} /f /v VersionBuild /t REG_DWORD /d {version_build}
 reg add {subkey} /f /v UninstallString /t REG_SZ /d \"\\\"{nested_exe}\\\" --uninstall\"
+reg add {subkey} /f /v QuietUninstallString /t REG_SZ /d \"\\\"{nested_exe}\\\" --uninstall --silent\"
 reg add {subkey} /f /v EstimatedSize /t REG_DWORD /d {size}
 reg add {subkey} /f /v WindowsInstaller /t REG_DWORD /d 0
 {mk_shortcut_commands}
@@ -1949,7 +1951,74 @@ fn get_uninstall(kill_self: bool, uninstall_printer: bool) -> ResultType<String>
     ))
 }
 
-pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
+/// Arguments of `--uninstall`: `--silent` asks nothing, `--remove-data` also deletes the settings.
+/// Without `--remove-data` a silent uninstall keeps the ID, the password and the settings.
+pub fn uninstall_should_remove_data(args: &[String]) -> Option<bool> {
+    let has = |flag: &str| args.iter().any(|a| a == flag);
+    if has("--remove-data") {
+        return Some(true);
+    }
+    if has("--silent") {
+        return Some(false);
+    }
+    ask_remove_data()
+}
+
+/// Yes: delete the settings too. No (default): keep them. Cancel or closing: do not uninstall.
+fn ask_remove_data() -> Option<bool> {
+    let text = crate::lang::translate("uninstall-data-question".to_owned());
+    let rtl = text
+        .chars()
+        .any(|c| ('\u{0590}'..='\u{08FF}').contains(&c));
+    let direction = if rtl { MB_RTLREADING | MB_RIGHT } else { 0 };
+    let text = wide_string(&text);
+    let caption = wide_string(&crate::get_app_name());
+    let answer = unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2 | MB_SETFOREGROUND | direction,
+        )
+    };
+    match answer {
+        IDYES => Some(true),
+        IDNO => Some(false),
+        _ => None,
+    }
+}
+
+/// Deletes the settings of the service and of the current user. Other Windows users of this
+/// computer keep their own folders.
+fn get_remove_data_cmds() -> ResultType<String> {
+    let app_name = crate::get_app_name();
+    let mut dirs = vec![format!(
+        "%SystemRoot%\\ServiceProfiles\\LocalService\\AppData\\Roaming\\{app_name}"
+    )];
+    for dir in installer_shell::get_user_data_folders()? {
+        let dir = dir.join(&app_name);
+        let dir = dir
+            .to_str()
+            .ok_or_else(|| anyhow!("Settings path is not valid Unicode"))?;
+        validate_install_value(dir)?;
+        dirs.push(dir.to_owned());
+    }
+    // The processes were stopped just before. Wait once if a file is still held.
+    Ok(dirs
+        .iter()
+        .map(|dir| {
+            format!(
+                "
+    if exist \"{dir}\" rd /s /q \"{dir}\"
+    if exist \"{dir}\" ping -n 4 127.0.0.1
+    if exist \"{dir}\" rd /s /q \"{dir}\"
+    "
+            )
+        })
+        .collect())
+}
+
+pub fn uninstall_me(kill_self: bool, remove_data: bool) -> ResultType<()> {
     if is_self_service_running() {
         // This CLI entry is synchronous. Portable builds reuse the retained user configuration.
         let result = tokio::runtime::Builder::new_current_thread()
@@ -1968,7 +2037,11 @@ pub fn uninstall_me(kill_self: bool) -> ResultType<()> {
             }
         }
     }
-    run_cmds(get_uninstall(kill_self, true)?, true, "uninstall")
+    let mut cmds = get_uninstall(kill_self, true)?;
+    if remove_data {
+        cmds.push_str(&get_remove_data_cmds()?);
+    }
+    run_cmds(cmds, true, "uninstall")
 }
 
 fn write_vbs(cmds: String, tip: &str) -> ResultType<PathBuf> {
