@@ -18,6 +18,7 @@ def result(name, ok, evidence=""):
     open("out/results.txt", "a", encoding="utf8").write(line + "\n")
 def artifacts():
     rc, o = sh(["gh", "api", "repos/%s/actions/runs/%s/artifacts?per_page=100" % (REPO, RUN), "--jq", ".artifacts[].name"])
+    if rc: print("artifact list:", o[:160], flush=True)
     return o.split() if rc == 0 else []
 def fetch(name, dest, wait=300):
     t = time.time()
@@ -26,7 +27,7 @@ def fetch(name, dest, wait=300):
             rc, o = sh(["gh", "run", "download", RUN, "-R", REPO, "-n", name, "-D", dest])
             if rc == 0: return True
             print("download", name, o[:200])
-        time.sleep(5)
+        time.sleep(15)
     return False
 def genkey(who):
     from nacl.public import PrivateKey

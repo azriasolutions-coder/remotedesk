@@ -1,5 +1,5 @@
 # TEST ONLY. A window on the controlled computer that records what really arrives: clicks, text, clipboard.
-import json, time, tkinter as tk
+import json, os, time, tkinter as tk
 F = open("out/target.jsonl", "a", encoding="utf8", buffering=1)
 def log(kind, v): F.write(json.dumps({"t": round(time.time(), 1), "kind": kind, "v": v}, ensure_ascii=False) + "\n")
 r = tk.Tk(); r.title("rd-target"); r.attributes("-fullscreen", True); r.attributes("-topmost", True)
@@ -16,11 +16,12 @@ def uac(e):
     # a program that asks for administrator rights, started by a normal administrator user, as on a home computer
     import subprocess; log("uac", "asked"); subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:/Users/Public/uac1.ps1"], creationflags=0x08000000)
 r.bind_all("<F9>", uac); r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
-last = {"text": "", "clip": "", "desk": "", "ptr": None}
+last = {"text": "", "clip": "", "desk": "", "ptr": None, "own": None, "since": 0}
 import ctypes
 from ctypes import wintypes
 U = ctypes.WinDLL("user32", use_last_error=True); U.OpenInputDesktop.restype = wintypes.HANDLE
 U.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]; U.CloseDesktop.argtypes = [wintypes.HANDLE]
+U.GetForegroundWindow.restype = U.GetAncestor.restype = wintypes.HWND; U.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]; U.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 def input_desktop():
     # "Default" = the normal desktop. The secure desktop (Ctrl+Alt+Del, lock screen, UAC) is "Winlogon" or refused.
     h = U.OpenInputDesktop(0, False, 1)
@@ -34,6 +35,11 @@ def poll():
     if c != last["clip"]: last["clip"] = c; log("clip", c[:200])
     p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); p = [p.x, p.y]
     if p != last["ptr"]: last["ptr"] = p; log("pointer", p)
+    # typing goes to the window in front. When another window takes that place it is recorded, and on the phone test taken back after a while
+    h = U.GetForegroundWindow(); own = h == U.GetAncestor(r.winfo_id(), 2)
+    if own != last["own"]:
+        t = ctypes.create_unicode_buffer(80); U.GetWindowTextW(h, t, 80); last["own"] = own; last["since"] = time.time(); log("front", "this window" if own else "another window: " + t.value)
+    if not own and os.environ.get("WHO") == "android" and time.time() - last["since"] > 6: last["since"] = time.time(); r.lift(); x.focus_force(); log("front", "taken back")
     k = input_desktop()
     if k != last["desk"]: last["desk"] = k; log("desktop", k)
     r.after(500, poll)

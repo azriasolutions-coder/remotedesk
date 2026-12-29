@@ -27,8 +27,8 @@ jobs:
           exit ${PIPESTATUS[0]}
   host:
     if: contains(github.event.head_commit.message, '[ways]')
-    strategy: { fail-fast: false, matrix: { who: [old] } }
-    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52515551298' }}" }
+    strategy: { fail-fast: false, matrix: { who: [safe] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52516679038' }}" }
     runs-on: windows-2022
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -54,8 +54,8 @@ jobs:
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   from:
     if: contains(github.event.head_commit.message, '[ways]')
-    strategy: { fail-fast: false, matrix: { who: [old] } }
-    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52515551298' }}" }
+    strategy: { fail-fast: false, matrix: { who: [safe] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52516679038' }}" }
     runs-on: windows-2022
     timeout-minutes: 60
     defaults: { run: { shell: bash } }

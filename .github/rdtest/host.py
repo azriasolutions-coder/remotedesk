@@ -74,7 +74,7 @@ def install():
         # the runner image shows Microsoft's first-run privacy page over everything. It is not accepted here: page switched off by its own policy and its window closed
         print(sh(r'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f')[1], ps("Get-Process | ? ProcessName -match 'WWAHost|CloudExperience|OOBE' | % { $_.ProcessName; Stop-Process -Id $_.Id -Force }")); time.sleep(10)
         from PIL import ImageGrab
-        os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png")
+        os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png"); print("first-run page handled", time.time() - t, flush=True)
     print(ps("$o=Get-CimInstance Win32_OperatingSystem; $o.Caption+' '+$o.Version+' '+$o.OSArchitecture+' boot '+$o.LastBootUpTime"))
     if final and os.environ.get("WHO") in ("android", "win11"):
         try: gui_install()
@@ -148,6 +148,9 @@ def serve(who):
     desk = [e["v"] for e in ev if e["kind"] == "desktop"]; txt = [e["v"] for e in ev if e["kind"] == "text"]
     result("clicks that arrived", bool([e for e in ev if e["kind"] == "click"]) if "limit" not in who else None, len([e for e in ev if e["kind"] == "click"]))
     result("text that arrived", None, txt[-1] if txt else "")
+    if "android" in who:
+        s = txt[-1] if txt else ""; result("English typed on the phone arrived", "hi" in s and "phone123" in s, s); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s)
+        result("which window was in front", None, [e["v"] for e in ev if e["kind"] == "front"][:12])
     if {"win", "win11"} & set(who): result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
     if {"win", "win11"} & set(who): result("administrator prompt approved from the remote side", os.path.exists("C:/Users/Public/uac-ok.txt") and "S-1-16-12288" in open("C:/Users/Public/uac-ok.txt", errors="replace").read(), "elevated program ran: %s" % os.path.exists("C:/Users/Public/uac-ok.txt"))
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}

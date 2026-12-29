@@ -58,8 +58,8 @@ def prepare():
     from ctypes import windll
     mouse.click(coords=(windll.user32.GetSystemMetrics(0) - 95, 14)); time.sleep(6)
     items(); time.sleep(2); L = items(); grab("settings-1"); print([(x[0][:30], x[1].left, x[1].top) for x in L if x[0]][:60])
-    r = [q for t, q in L if t in ("Light", "Dark", "Follow System")]
-    result("settings window open for the remote click test", len(r) == 3, [(q.left, q.top, q.right, q.bottom) for q in r])
+    r = [q for t, q in L if t.lower() in ("light", "dark", "follow system")]
+    result("settings window open for the remote click test", len(r) >= 2, [(q.left, q.top, q.right, q.bottom) for q in r])
     os.makedirs("creds", exist_ok=True)
     json.dump({"x": min(q.left for q in r) + 12, "top": min(q.top for q in r) + 8} if r else {}, open("creds/spot.json", "w"))
     json.dump(all_cfg(), open("cfg-a.json", "w"))

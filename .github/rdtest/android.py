@@ -100,6 +100,8 @@ link(); time.sleep(30)
 # after the system restart the driver touches no longer arrive, and one tap on a button or on the phone keyboard works with "adb input" too. The remote text box still has the focus from step 2
 def tap(x, y): adb("shell", "input", "tap", str(x), str(y)); time.sleep(1.5)
 tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
+# control: English text and the "." key of the same Hebrew keyboard. If these arrive and the letters do not, the letters are the problem
+adb("shell", "input", "text", "ctl"); time.sleep(3); tap(859, 2179); time.sleep(2); shot("he-control")
 for x, y in ((58, 1878), (807, 1878), (700, 1720), (913, 1722)): tap(x, y)
 time.sleep(3); shot("he-typed")
 print("failed checks:", FAILED)
