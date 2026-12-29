@@ -21,6 +21,8 @@ jobs:
       - shell: bash
         run: |
           git log --oneline -1
+          # a sample key the upstream tests read and our repository does not carry: a throwaway one
+          mkdir -p libs/hbb_common/tests/data && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out libs/hbb_common/tests/data/websocket-key.pem 2>/dev/null
           cargo test -p hbb_common --lib -- config:: 2>&1 | tail -70
           exit ${PIPESTATUS[0]}
   host:
