@@ -5,7 +5,7 @@ from PIL import ImageGrab
 from pywinauto import Desktop, mouse, keyboard
 import pyperclip
 ctypes.windll.user32.SetProcessDPIAware()
-EXE = os.path.abspath("exe/RemoteDesk.exe"); N = [0]; D = unseal("limit" if len(sys.argv) > 1 else "win")
+EXE = os.path.abspath("exe/RemoteDesk.exe"); N = [0]; WHO = os.environ.get("WHO", "limit" if len(sys.argv) > 1 else "win"); D = unseal(WHO)
 os.makedirs("out/screens", exist_ok=True)
 def shot(name): N[0] += 1; ImageGrab.grab().save("out/screens/c%02d-%s.png" % (N[0], name))
 def wins():
@@ -132,10 +132,23 @@ def menu(label, tag):
             if (c.window_text() or "").strip() == label:
                 q = c.rectangle(); mouse.click(coords=((q.left + q.right) // 2, (q.top + q.bottom) // 2)); return True
     print("menu items:", dump(tag + "-menu")[:60]); return False
+def restart_a():
+    a = first_try(D["pw"]); shot("before-restart"); result("connected before the restart", a == "accepted", a); kill()
+    if a != "accepted": sys.exit(1)
+    os.makedirs("ready", exist_ok=True); open("ready/x", "w").write("ok")
+def restart_b():
+    t, gone, back = time.time(), None, None
+    while time.time() - t < 1500 and back is None:
+        a = first_try(D["pw"]); s = " ".join(texts())[:160].replace(D["id"], "<id>"); n = int(time.time() - t); print("after %ds: %s | %s" % (n, a, s.replace("\n", " ")), flush=True)
+        if a != "accepted" and gone is None: gone = n; shot("offline")
+        if a == "accepted" and gone is not None: back = n
+        if back is None: time.sleep(10)
+    result("computer went away during the restart", gone is not None, "after %ss" % gone); shot("after-restart"); result("reachable again after a real restart, nobody touched it", back is not None, "after %ss" % back)
+    if back is not None: centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(8); shot("after-restart-key")
 def centre(y=.5):
     r = remote_rect(); mouse.click(coords=(r.left + r.width() // 2, r.top + int(r.height() * y)))
 if len(sys.argv) > 1:
-    {"limit_a": limit_a, "limit_b": limit_b}[sys.argv[1]](); kill(); print("failed checks:", FAILED); sys.exit(0)
+    {"limit_a": limit_a, "limit_b": limit_b, "restart_a": restart_a, "restart_b": restart_b}[sys.argv[1]](); kill(); print("failed checks:", FAILED); sys.exit(0)
 import hashlib
 b = os.urandom(3_000_000); mine = "rd-send-%s.bin" % hashlib.sha256(b).hexdigest()[:16]; open(os.path.expanduser("~/" + mine), "wb").write(b)
 start(wait=25); shot("main"); s = dump("main"); result("portable window opens", bool(s), s[:25])

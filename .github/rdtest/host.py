@@ -70,8 +70,12 @@ def install():
     os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
     result("sessions on this runner", None, sh("query session")[1])
     t = time.time(); final = os.environ.get("FINAL") == "1"
-    if final and os.environ.get("WHO") == "android": gui_install()
-    else: subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
+    print(ps("$o=Get-CimInstance Win32_OperatingSystem; $o.Caption+' '+$o.Version+' '+$o.OSArchitecture+' boot '+$o.LastBootUpTime"))
+    if final and os.environ.get("WHO") in ("android", "win11"):
+        try: gui_install()
+        except Exception as e: print("window install:", e)
+        time.sleep(30); result("installed from the window", bool(svc()), svc()[:12])
+    if not svc(): subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
     while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
     s = svc(); result("service running, automatic, our name", s.startswith("Running|Auto|") and "RemoteDesk Service" in s and EXE in s, s + " | after %ds" % (time.time() - t))
     time.sleep(8)
@@ -104,8 +108,8 @@ def install():
     o = sh([EXE, "--password", pw])[1]; result("permanent password set from an administrator command", "Done" in o, o.replace(pw, "***"))
     cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
     result("password is not stored as plain text", pw not in cfg, "")
-    if os.environ.get("WHO") == "win": result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
-    if os.environ.get("WHO") == "win":
+    if os.environ.get("WHO") in ("win", "win11"): result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
+    if os.environ.get("WHO") in ("win", "win11"):
         k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"; print(sh('reg query "%s"' % k)[1]); print(sh(r'reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI"')[1])
         for n, v in (("dontdisplaylastusername", 0), ("DontDisplayLockedUserId", 1), ("HideFastUserSwitching", 0)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
@@ -133,7 +137,7 @@ def serve(who):
     desk = [e["v"] for e in ev if e["kind"] == "desktop"]; txt = [e["v"] for e in ev if e["kind"] == "text"]
     result("clicks that arrived", bool([e for e in ev if e["kind"] == "click"]) if "limit" not in who else None, len([e for e in ev if e["kind"] == "click"]))
     result("text that arrived", None, txt[-1] if txt else "")
-    if "win" in who: result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
+    if {"win", "win11"} & set(who): result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
     mine = {k: log.count(v) for k, v in kinds.items()}
     for w in who:
@@ -177,7 +181,7 @@ def uninstall():
     a = json.load(open("before.json")); t = time.time(); final, who = os.environ.get("FINAL") == "1", os.environ.get("WHO"); remove = False
     os.makedirs("out/screens", exist_ok=True)
     if not final: subprocess.Popen([EXE, "--uninstall"])
-    elif who == "win":
+    elif who in ("win", "win11"):
         subprocess.Popen([EXE, "--uninstall"]); s = box(2); time.sleep(8); result("uninstall asks", "ID" in s or "מזהה" in s, s)
         result("cancel leaves it installed", svc().startswith("Running") and os.path.exists(EXE), svc()[:12]); t = time.time()
         subprocess.Popen([EXE, "--uninstall"]); s = box(7); result("asked again, answered No", bool(s), "")
@@ -198,6 +202,11 @@ def uninstall():
     if final: result("settings " + ("deleted" if remove else "kept") + " as asked", (not left) if remove else CFG in left, json.dumps(left))
     else: result("settings folders left", None, json.dumps(left))
     left = [p for p in glob.glob(CFG + "/config/*")]; result("files left in the service profile", None, [os.path.basename(p) for p in left])
+def restart():
+    # a real restart of this computer. The job itself does not survive it, the other runner is the witness
+    who = os.environ["WHO"]; ok = fetch("ready-" + who, "ready", 900); print("other computer connected before the restart:", ok)
+    print(ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime"), sh("query session")[1], flush=True)
+    if ok: print(sh("shutdown /r /f /t 5"), flush=True); time.sleep(120)
 if __name__ == "__main__":
-    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall}[f]()
+    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall, "restart": restart}[f]()
     print("failed checks:", FAILED)

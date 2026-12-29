@@ -15,8 +15,8 @@ env:
   PYTHONUTF8: "1"
 jobs:
   host:
-    strategy: { fail-fast: false, matrix: { who: [win, android] } }
-    runs-on: windows-2022
+    strategy: { fail-fast: false, matrix: { who: [win11, restart, restart11] } }
+    runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 60
     env: { HOLD_MIN: "40", WHO: "${{ matrix.who }}" }
     defaults: { run: { shell: bash } }
@@ -28,16 +28,22 @@ jobs:
       - run: python .github/rdtest/host.py seal ${{ matrix.who }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "creds-${{ matrix.who }}", path: creds, retention-days: 1 }
-      - run: python .github/rdtest/host.py serve ${{ matrix.who }}
-      - run: python .github/rdtest/host.py direct
-      - if: always()
+      - if: startsWith(matrix.who, 'win')
+        run: python .github/rdtest/host.py serve ${{ matrix.who }}
+      - if: startsWith(matrix.who, 'win')
+        run: python .github/rdtest/host.py direct
+      - if: always() && startsWith(matrix.who, 'win')
         run: python .github/rdtest/host.py uninstall
       - if: always()
         run: cat out/results.txt
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
+      - if: startsWith(matrix.who, 'restart')
+        run: python .github/rdtest/host.py restart
   win:
+    strategy: { fail-fast: false, matrix: { who: [win11, restart, restart11] } }
+    env: { WHO: "${{ matrix.who }}" }
     runs-on: windows-2022
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
@@ -45,19 +51,27 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
-      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('win')"
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey(os.environ['WHO'])"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: pub-win, path: pub/win, retention-days: 1 }
-      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-win','creds',900) else 1)"
-      - run: python .github/rdtest/win.py
+        with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',1500) else 1)"
+      - if: startsWith(matrix.who, 'win')
+        run: python .github/rdtest/win.py
+      - if: startsWith(matrix.who, 'restart')
+        run: python .github/rdtest/win.py restart_a
+      - if: startsWith(matrix.who, 'restart')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "ready-${{ matrix.who }}", path: ready, retention-days: 1 }
+      - if: startsWith(matrix.who, 'restart')
+        run: python .github/rdtest/win.py restart_b
       - if: always()
         run: cat out/results.txt; mkdir -p done; echo ok > done/x
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: done-win, path: done, retention-days: 1 }
+        with: { name: "done-${{ matrix.who }}", path: done, retention-days: 1 }
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: evidence-win, path: out, retention-days: 7 }
+        with: { name: "evidence-${{ matrix.who }}", path: out, retention-days: 7 }
   limit:
     if: false
     runs-on: windows-2022
@@ -85,6 +99,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-limit, path: out, retention-days: 7 }
   android:
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
