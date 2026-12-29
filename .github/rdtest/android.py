@@ -96,7 +96,10 @@ o = adb("shell", "sha256sum %s/rd-recv-*" % home).split(); result("file fetched 
 adb("shell", "am", "force-stop", P); adb("shell", "setprop persist.sys.locale he-IL"); adb("shell", "stop; start"); time.sleep(20)
 sh(["bash", "-c", "timeout 200 adb wait-for-device shell 'while [ \"$(getprop sys.boot_completed)\" != 1 ] || ! dumpsys window | grep -q mCurrentFocus; do sleep 2; done'"], 220); time.sleep(25)
 adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(40); o = sel("he-start"); result("app opens in Hebrew", any(re.search("[א-ת]", s) for s, _, _ in o), [s for s, _, _ in o if s][:10])
-link(); time.sleep(30); tap(300, 1450); time.sleep(1); tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
+link(); time.sleep(30)
+# after the system restart the driver touches no longer arrive, and one tap on a button or on the phone keyboard works with "adb input" too. The remote text box still has the focus from step 2
+def tap(x, y): adb("shell", "input", "tap", str(x), str(y)); time.sleep(1.5)
+tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
 for x, y in ((58, 1878), (807, 1878), (700, 1720), (913, 1722)): tap(x, y)
 time.sleep(3); shot("he-typed")
 print("failed checks:", FAILED)
