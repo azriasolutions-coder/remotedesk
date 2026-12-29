@@ -81,7 +81,10 @@ def state(wait=15):
         if "Wrong password" in s: return "wrong"
         if "1 minute later" in s: return "minute"
         if "Too many wrong" in s: return "total"
-        if "encrypted connection" in s and "Password required" not in s: return "accepted"
+        # the session toolbar exists only after a successful login. Look twice: a refusal can arrive a moment later
+        if re.search("(Show|Hide) toolbar", s) and not re.search("Login error|Password required|Wrong", s):
+            time.sleep(3); s = " ".join(texts())
+            if re.search("(Show|Hide) toolbar", s) and not re.search("Login error|Password required|Wrong|1 minute later|Too many", s): return "accepted"
         time.sleep(.4)
     return "unknown"
 def first_try(pw):
@@ -159,7 +162,8 @@ result("file fetched from the remote computer is identical", bool(got) and all(s
 start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
 if ok:
     start("--connect", D["id"], "--password", D["pw"], wait=25); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
-    centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(5); shot("lock-password-field")
+    # this Windows asks for Ctrl+Alt+Del before the password, so the menu item is needed here
+    menu("Insert Ctrl + Alt + Del", "lock-sas"); time.sleep(6); shot("lock-password-field")
     typ(D["os"]); keyboard.send_keys("{ENTER}"); time.sleep(10); shot("lock-unlocked")
 kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
 print("failed checks:", FAILED)

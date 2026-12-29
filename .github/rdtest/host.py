@@ -125,6 +125,11 @@ def serve(who):
             restarted = True; sh("net stop RemoteDesk"); time.sleep(3); sh("net start RemoteDesk"); print("service restarted to clear the block")
         if n % 3 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
+    ev = [json.loads(l) for l in open("out/target.jsonl", encoding="utf8")] if os.path.exists("out/target.jsonl") else []
+    desk = [e["v"] for e in ev if e["kind"] == "desktop"]; txt = [e["v"] for e in ev if e["kind"] == "text"]
+    result("clicks that arrived", bool([e for e in ev if e["kind"] == "click"]) if "limit" not in who else None, len([e for e in ev if e["kind"] == "click"]))
+    result("text that arrived", None, txt[-1] if txt else "")
+    if "win" in who: result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
     mine = {k: log.count(v) for k, v in kinds.items()}
     for w in who:
@@ -145,7 +150,8 @@ def direct():
     d = json.load(open("creds.json")); [mask(v) for v in d.values()]
     ps("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? CommandLine -match 'target.py' | % { Stop-Process -Id $_.ProcessId -Force }")
     c = subprocess.Popen(["exe\\RemoteDesk.exe", "--connect", d["id"], "--password", d["pw"]]); time.sleep(30)
-    ImageGrab.grab().save("out/screens/direct.jpg", quality=60)
+    try: ImageGrab.grab().save("out/screens/direct.jpg", quality=60)
+    except OSError as e: print("grab", e)
     log = "".join(open(p, encoding="utf8", errors="replace").read() for p in glob.glob(os.environ["APPDATA"] + "/RemoteDesk/log/**/*.log", recursive=True))
     l = [re.sub(r"^.*?INFO ", "", x) for x in log.splitlines() if re.search(r"punch|used to establish|relay requested", x)]
     result("direct route on one computer", any("establish TCP" in x or "establish UDP" in x or "punch" in x and "used to" in x for x in l), " ; ".join(l).replace(d["id"], "<id>"))

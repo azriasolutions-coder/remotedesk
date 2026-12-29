@@ -27,11 +27,38 @@ P = "com.azriasolutions.remotedesk"
 print(adb("install", "-g", "apk/" + [f for f in os.listdir("apk") if f.endswith(".apk")][0], t=240))
 result("app installed", "package:" in adb("shell", "pm", "path", P), adb("shell", "dumpsys package %s | grep -E 'versionCode|primaryCpuAbi'" % P))
 adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(45); shot("start"); o = dump("start"); result("app opens", any(s for s, _, _ in o), [s for s, _, _ in o if s][:12])
-link(); time.sleep(30); shot("session"); o = dump("session"); result("session screen", None, [s for s, _, _ in o if s][:20])
-w, h = 1080, 2400
-for name, (x, y) in {"tap-centre": (540, 1000), "tap-upper": (540, 700), "tap-high": (540, 450)}.items(): tap(x, y); time.sleep(2); shot(name)
-dump("after-taps"); adb("shell", "input", "swipe", "540", "900", "540", "1300", "400"); time.sleep(2); shot("swipe"); tap(540, 1000); shot("tap-after-swipe")
-adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
-adb("shell", "input", "keyevent", "4"); time.sleep(3); shot("back"); dump("back")
-print(adb("shell", "logcat -d -t 4000 | grep -iE 'relay|punch|establish|FATAL|flutter' | tail -40").replace(D["id"], "<id>").replace(D["pw"], "***"))
+
+def sel(name):
+    o = dump(name); shot(name); return o
+def find(rx, o=None):
+    return next(((b[0] + b[2]) // 2, (b[1] + b[3]) // 2) for s, b, _ in (o or ui()) if re.search(rx, s)) if any(re.search(rx, s) for s, _, _ in (o or ui())) else None
+def long(x, y): adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), "900"); time.sleep(2)
+def swipe(a, b, c, d, ms=500): adb("shell", "input", "swipe", *map(str, (a, b, c, d, ms))); time.sleep(1.5)
+BAR = {"close": (64, 2336), "keyboard": (314, 2336), "mouse": (440, 2336), "more": (692, 2336)}
+adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+# 1. screen, pointer, click, typing
+link(); time.sleep(30); shot("session"); swipe(300, 1100, 750, 1250); swipe(300, 1100, 600, 1200); shot("pointer-moved"); tap(540, 1100); tap(540, 1100); time.sleep(2); shot("clicked")
+tap(*BAR["mouse"]); time.sleep(2); sel("mouse-panel")
+p = find(r"(?i)touch mode"); 
+if p: tap(*p); time.sleep(2); sel("touch-panel")
+adb("shell", "input", "keyevent", "4"); time.sleep(2); shot("after-panel")
+tap(540, 1000); time.sleep(1); tap(300, 1450); time.sleep(1); shot("touch-taps")
+tap(*BAR["keyboard"]); time.sleep(4); sel("keyboard"); adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
+print("ime:", adb("shell", "settings get secure default_input_method; ime list -s"))
+adb("shell", "am", "force-stop", P); time.sleep(3)
+# 2. files: phone to computer and back
+import hashlib
+data = os.urandom(1_000_000); name = "rd-send-%s.bin" % hashlib.sha256(data).hexdigest()[:16]; open(name, "wb").write(data)
+print(adb("root")); time.sleep(5); home = "/sdcard/Android/data/%s/files" % P
+print(adb("shell", "ls -la /sdcard/Android/data/%s /sdcard/Android/data/%s/files" % (P, P)))
+adb("push", name, home + "/" + name); u = adb("shell", "stat -c %%U /data/data/%s" % P).split()[-1]; adb("shell", "chown %s %s/%s" % (u, home, name))
+link("file-transfer"); time.sleep(30); o = sel("files"); q = find("rd-send", o); result("phone file screen lists the test file", bool(q), [s for s, _, _ in o if s][:14])
+if q: long(*q); sel("files-long"); 
+p = find(r"^Remote", ui())
+if p: tap(*p); time.sleep(3); sel("files-remote")
+# 3. Hebrew phone: same app, Hebrew interface and keyboard
+adb("shell", "am", "force-stop", P); adb("shell", "setprop persist.sys.locale he-IL"); adb("shell", "stop; start"); time.sleep(20)
+sh(["bash", "-c", "timeout 200 adb wait-for-device shell 'while [ \"$(getprop sys.boot_completed)\" != 1 ] || ! dumpsys window | grep -q mCurrentFocus; do sleep 2; done'"], 220); time.sleep(25)
+adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(40); o = sel("he-start"); result("app opens in Hebrew", any(re.search("[א-ת]", s) for s, _, _ in o), [s for s, _, _ in o if s][:10])
+link(); time.sleep(30); tap(*BAR["keyboard"]); time.sleep(5); sel("he-keyboard")
 print("failed checks:", FAILED)

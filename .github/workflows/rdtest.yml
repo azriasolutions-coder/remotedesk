@@ -7,8 +7,8 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_RUN: "52445470018"
-  FINAL: "0"
+  BUILD_RUN: "52480811851"
+  FINAL: "1"
   APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
