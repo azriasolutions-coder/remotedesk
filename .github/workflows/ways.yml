@@ -1,0 +1,82 @@
+# TEST ONLY, branch test/windows-installer. Which ways in are open on a controlled computer, seen from another computer. Publishes nothing.
+name: TEST ways in
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+jobs:
+  unit:
+    if: contains(github.event.head_commit.message, '[unit]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: build-8 }
+      - shell: bash
+        run: |
+          git log --oneline -1
+          cargo test -p hbb_common --lib -- config:: 2>&1 | tail -70
+          exit ${PIPESTATUS[0]}
+  host:
+    if: contains(github.event.head_commit.message, '[ways]')
+    strategy: { fail-fast: false, matrix: { who: [old] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52515551298' }}" }
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - run: python .github/rdtest/ways.py prepare
+      - run: python .github/rdtest/ways.py seal
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "creds-${{ matrix.who }}", path: creds, retention-days: 1 }
+      - run: python .github/rdtest/ways.py serve_a
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "switched-${{ matrix.who }}", path: cfg-b.json, retention-days: 1 }
+      - run: python .github/rdtest/ways.py serve_b
+      - if: always()
+        run: cat out/results.txt
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+  from:
+    if: contains(github.event.head_commit.message, '[ways]')
+    strategy: { fail-fast: false, matrix: { who: [old] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52515551298' }}" }
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey(os.environ['WHO'])"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',1500) else 1)"
+      - run: python .github/rdtest/ways_from.py shipped
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "shipped-${{ matrix.who }}", path: done, retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('switched-'+os.environ['WHO'],'switched',1500) else 1)"
+      - run: python .github/rdtest/ways_from.py on
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "on-${{ matrix.who }}", path: done, retention-days: 1 }
+      - if: always()
+        run: cat out/results.txt
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-from-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt

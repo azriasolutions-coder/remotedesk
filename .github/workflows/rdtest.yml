@@ -15,6 +15,7 @@ env:
   PYTHONUTF8: "1"
 jobs:
   host:
+    if: contains(github.event.head_commit.message, '[core]')
     strategy: { fail-fast: false, matrix: { who: [win11, android, restart, restart11] } }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 60
@@ -45,6 +46,7 @@ jobs:
         if: always()
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   win:
+    if: contains(github.event.head_commit.message, '[core]')
     strategy: { fail-fast: false, matrix: { who: [win11, restart, restart11] } }
     env: { WHO: "${{ matrix.who }}" }
     runs-on: windows-2022
@@ -108,6 +110,7 @@ jobs:
         if: always()
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   android:
+    if: contains(github.event.head_commit.message, '[core]')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
