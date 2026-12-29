@@ -8,6 +8,11 @@ def click(e): n[0] += 1; log("click", [e.x_root, e.y_root, n[0]]); b.config(text
 b = tk.Label(r, text="CLICK AREA", font=("Arial", 40), bg="#073B36", fg="white"); b.bind("<Button-1>", click)
 b.place(relx=0, rely=0, relwidth=1, relheight=.5)
 x = tk.Text(r, font=("Arial", 28), bg="white"); x.place(relx=0, rely=.5, relwidth=1, relheight=.5)
+def hebrew(e):
+    U.LoadKeyboardLayoutW.restype = wintypes.HKL; U.ActivateKeyboardLayout.argtypes = [wintypes.HKL, wintypes.UINT]
+    log("layout", "hebrew %s" % bool(U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("0000040D", 1), 0)))
+def english(e): U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("00000409", 1), 0); log("layout", "english")
+r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
 last = {"text": "", "clip": "", "desk": ""}
 import ctypes
 from ctypes import wintypes

@@ -1,5 +1,5 @@
 # TEST ONLY. The controlled computer: install, check the service, serve a session, uninstall, check what is left.
-import glob, json, os, re, secrets, string, subprocess, sys, time
+import glob, hashlib, json, os, re, secrets, string, subprocess, sys, time
 from common import *
 APP = r"C:\Program Files\RemoteDesk"; EXE = APP + r"\RemoteDesk.exe"
 CFG = r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RemoteDesk"
@@ -75,11 +75,12 @@ def install():
     result("password is not stored as plain text", pw not in cfg, "")
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
     rc, o = sh(["net", "user", os.environ["USERNAME"], osw]); result("throwaway Windows password for the lock screen test", rc == 0, "")
+    b = os.urandom(3_000_000); open(os.path.expanduser("~/rd-recv-%s.bin" % hashlib.sha256(b).hexdigest()[:16]), "wb").write(b)
     json.dump({"id": i, "pw": pw, "os": osw}, open("creds.json", "w"))
 def seal_all(who):
     d = json.load(open("creds.json")); [mask(v) for v in d.values()]
     for w in who:
-        ok = fetch("pub-" + w, "pubs/" + w, 240); result("controller ready: " + w, ok)
+        ok = fetch("pub-" + w, "pubs/" + w, 720); result("controller ready: " + w, ok)
         if ok: seal(w, d)
 def serve(who):
     from PIL import ImageGrab
@@ -91,12 +92,24 @@ def serve(who):
         n += 1; time.sleep(6)
         if n % 3 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
+    for p in glob.glob(os.path.expanduser("~/rd-send-*.bin")):
+        b = open(p, "rb").read(); result("file received from the other computer is identical", hashlib.sha256(b).hexdigest()[:16] in p, "%s %d bytes" % (os.path.basename(p), len(b)))
     result("policy after the session", None, repr(snap()["sas"])); keep = re.compile(r"SAS|login|password|relay|punch|connection|session|error|direct|file", re.I); tot = 0
     with open("out/host-log.txt", "w", encoding="utf8") as f:
         for p in glob.glob(CFG + "/log/**/*.log", recursive=True):
             for l in open(p, encoding="utf8", errors="replace"):
                 if keep.search(l): f.write(os.path.basename(os.path.dirname(p)) + " " + l); tot += 1
     result("host log lines kept", None, tot)
+def direct():
+    # both sides on this one computer, so no relay is needed: proves the direct route only, not two networks
+    from PIL import ImageGrab
+    d = json.load(open("creds.json")); [mask(v) for v in d.values()]
+    ps("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ? CommandLine -match 'target.py' | % { Stop-Process -Id $_.ProcessId -Force }")
+    c = subprocess.Popen(["exe\\RemoteDesk.exe", "--connect", d["id"], "--password", d["pw"]]); time.sleep(30)
+    ImageGrab.grab().save("out/screens/direct.jpg", quality=60)
+    log = "".join(open(p, encoding="utf8", errors="replace").read() for p in glob.glob(os.environ["APPDATA"] + "/RemoteDesk/log/**/*.log", recursive=True))
+    l = [re.sub(r"^.*?INFO ", "", x) for x in log.splitlines() if re.search(r"punch|used to establish|relay requested", x)]
+    result("direct route on one computer", any("establish TCP" in x or "establish UDP" in x or "punch" in x and "used to" in x for x in l), " ; ".join(l).replace(d["id"], "<id>"))
 def uninstall():
     a = json.load(open("before.json")); t = time.time()
     subprocess.Popen([EXE, "--uninstall"])
@@ -107,5 +120,5 @@ def uninstall():
     result("nothing else left behind", not d, json.dumps(d)); result("settings folders left", None, json.dumps(data))
     left = [p for p in glob.glob(CFG + "/config/*")]; result("files left in the service profile", None, [os.path.basename(p) for p in left])
 if __name__ == "__main__":
-    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "uninstall": uninstall}[f]()
+    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall}[f]()
     print("failed checks:", FAILED)

@@ -24,8 +24,18 @@ def texts():
                 if s and s not in o: o.append(s)
         except Exception: pass
     return o
+def typ(s):
+    # real key events with scan codes, like a physical keyboard
+    U = ctypes.windll.user32
+    for ch in s:
+        k = U.VkKeyScanW(ord(ch)); vk, sh_ = k & 255, k >> 8 & 1
+        if sh_: U.keybd_event(0x10, 0x2A, 0, 0); time.sleep(.03)
+        U.keybd_event(vk, U.MapVirtualKeyW(vk, 0), 0, 0); time.sleep(.03); U.keybd_event(vk, U.MapVirtualKeyW(vk, 0), 2, 0); time.sleep(.03)
+        if sh_: U.keybd_event(0x10, 0x2A, 2, 0)
+        time.sleep(.05)
+def probe(): texts(); time.sleep(1.5); return texts()
 def dump(name):
-    s = texts(); open("out/ui-%s.txt" % name, "w", encoding="utf8").write("\n".join(s).replace(D["pw"], "***")); return s
+    s = probe(); open("out/ui-%s.txt" % name, "w", encoding="utf8").write("\n".join(s).replace(D["pw"], "***")); return s
 def kill(): sh("taskkill /F /IM RemoteDesk.exe"); time.sleep(2)
 def start(*a, wait=20):
     kill(); subprocess.Popen([EXE, *a]); time.sleep(wait)
@@ -47,7 +57,7 @@ def drive(tag):
     result(tag + ": session window", True, str(r)); w, h = r.width(), r.height(); cx = r.left + w // 2
     for y in (.30, .35): mouse.click(coords=(cx, r.top + int(h * y))); time.sleep(1)
     mouse.click(coords=(cx, r.top + int(h * .80))); time.sleep(1)
-    keyboard.send_keys("%s{SPACE}Hello123{ENTER}" % tag, pause=.05); time.sleep(2); shot(tag + "-typed")
+    typ("%s Hello123" % tag); keyboard.send_keys("{ENTER}{F8}"); time.sleep(1); typ("akuo gucs"); keyboard.send_keys("{F7}{ENTER}"); time.sleep(2); shot(tag + "-typed")
     pyperclip.copy("שלום עולם %s" % tag); time.sleep(2); keyboard.send_keys("^v"); time.sleep(3); shot(tag + "-pasted")
     keyboard.send_keys("^a"); time.sleep(.5); keyboard.send_keys("^c"); time.sleep(3)
     c = pyperclip.paste(); result(tag + ": copy from the remote computer back", "Hello123" in c and "שלום" in c, repr(c[:80]))
@@ -78,19 +88,30 @@ for w in wins():
     if "File Transfer" in (w.window_text() or "") or D["id"] in (w.window_text() or "").replace(" ", ""):
         try: w.maximize(); w.set_focus()
         except Exception as e: print(e)
-time.sleep(3); shot("files"); s = dump("files"); result("file transfer window", None, s[:60])
+time.sleep(3)
+import hashlib
+b = os.urandom(3_000_000); mine = "rd-send-%s.bin" % hashlib.sha256(b).hexdigest()[:16]; open(os.path.expanduser("~/" + mine), "wb").write(b)
+mouse.click(coords=(304, 139)); time.sleep(2); typ("rd-send"); time.sleep(2); shot("files-filter")
+mouse.click(coords=(110, 253)); time.sleep(1); shot("files-selected"); mouse.click(coords=(317, 192)); time.sleep(12); shot("files-sent")
+mouse.click(coords=(690, 139)); time.sleep(2); typ("rd-recv"); time.sleep(2); mouse.click(coords=(494, 253)); time.sleep(1); shot("files-remote")
+mouse.click(coords=(461, 192)); time.sleep(12); shot("files-received"); s = dump("files")
+got = glob.glob(os.path.expanduser("~/rd-recv-*.bin")); same = [hashlib.sha256(open(p, "rb").read()).hexdigest()[:16] in p for p in got]
+result("file fetched from the remote computer is identical", bool(got) and all(same), [os.path.basename(p) for p in got])
 seen = None
+start("--connect", D["id"], "--password", "bad0", wait=15); probe()
+while time.gmtime().tm_sec > 2: time.sleep(.5)
 for i in range(1, 13):
-    start("--connect", D["id"], "--password", "bad%d" % i, wait=9); s = texts(); m = [x for x in s if re.search(r"1 minute|Too many", x)]
+    mouse.click(coords=(605, 442)); time.sleep(1.2); typ("bad%d" % i); keyboard.send_keys("{ENTER}"); time.sleep(2); s = texts(); shot("try%d" % i); m = [x for x in s if re.search(r"1 minute|Too many", x)]
     print("try", i, m or [x for x in s if "assword" in x][:2])
     if m: seen = i; shot("limited"); break
 result("repeated wrong passwords are limited", seen is not None, "after %s more tries" % seen)
 if seen:
     start("--connect", D["id"], "--password", D["pw"], wait=20); s = texts(); shot("limited-right"); result("right password during the wait", None, [x for x in s if "minute" in x][:2] or "accepted")
     time.sleep(65); start("--connect", D["id"], "--password", D["pw"], wait=22); shot("after-wait"); result("right password works after the wait", remote_rect() is not None and not [x for x in texts() if "minute" in x], "")
-start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert Lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
+start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
 if ok:
-    centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(4); shot("lock-password-field")
-    keyboard.send_keys(D["os"], pause=.05); keyboard.send_keys("{ENTER}"); time.sleep(8); shot("lock-unlocked")
+    start("--connect", D["id"], "--password", D["pw"], wait=25); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
+    centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(5); shot("lock-password-field")
+    typ(D["os"]); keyboard.send_keys("{ENTER}"); time.sleep(10); shot("lock-unlocked")
 kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
 print("failed checks:", FAILED)
