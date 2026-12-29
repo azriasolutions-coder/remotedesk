@@ -37,30 +37,49 @@ def swipe(a, b, c, d, ms=500): adb("shell", "input", "swipe", *map(str, (a, b, c
 BAR = {"close": (64, 2336), "keyboard": (314, 2336), "mouse": (440, 2336), "more": (692, 2336)}
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
 CLOSE_PANEL = (972, 1520)
-def flog(): return "\n".join(l for l in adb("logcat", "-d", "-v", "time", "-s", "flutter").splitlines() if re.search(r"Finger|onPointDown|Scale|tap", l, re.I))
-def finger(x1, y1, x2, y2, n=12):
-    # a finger that goes down, moves in small steps and goes up
-    c = ["input motionevent DOWN %d %d" % (x1, y1)] + ["input motionevent MOVE %d %d" % (x1 + (x2 - x1) * k // n, y1 + (y2 - y1) * k // n) for k in range(1, n + 1)] + ["input motionevent UP %d %d" % (x2, y2)]
-    adb("shell", "; ".join(c)); time.sleep(1.5)
+# Real touches through the touchscreen driver. "adb input" always reports a finger of size 1, and the app doubles exactly those
+# (AccessibilityListener, for accessibility services), so one injected finger counts as two. A real finger is smaller than 1.
+print(adb("root")); time.sleep(4); adb("wait-for-device"); time.sleep(2)
+G = adb("shell", "getevent", "-p"); T = None
+for d in re.split(r"(?m)^add device ", G):
+    m = re.search(r"(/dev/input/event\d+)", d); a = dict((int(k, 16), int(v)) for k, v in re.findall(r"(?m)^\s*(?:ABS \(0003\):\s*)?([0-9a-f]{4})\s*: value -?\d+, min -?\d+, max (\d+)", d))
+    if m and 0x35 in a and 0x36 in a and (T is None or 'multi_touch_1"' in d): T = (m[1], a)
+print("touchscreen:", T); TID = [100]
+def ev(t, c, v): return "sendevent %s %d %d %d" % (T[0], t, c, v)
+def at(x, y): return [ev(3, 0x35, x * T[1][0x35] // 1080), ev(3, 0x36, y * T[1][0x36] // 2400)]
+def down(x, y):
+    TID[0] += 1; o = [ev(3, 0x2f, 0), ev(3, 0x39, TID[0])] + at(x, y)
+    if 0x30 in T[1]: o.append(ev(3, 0x30, max(1, T[1][0x30] // 30)))
+    if 0x3a in T[1]: o.append(ev(3, 0x3a, max(1, T[1][0x3a] // 2)))
+    return o + [ev(1, 330, 1), ev(0, 0, 0)]
+UP = lambda: [ev(3, 0x39, 4294967295), ev(1, 330, 0), ev(0, 0, 0)]
+def touch(cmds): adb("shell", "; ".join(cmds)); time.sleep(1.5)
+def tap(x, y): touch(down(x, y) + ["sleep 0.06"] + UP())
+def long(x, y): touch(down(x, y) + ["sleep 1"] + UP()); time.sleep(1)
+def finger(x1, y1, x2, y2, n=15):
+    c = down(x1, y1)
+    for k in range(1, n + 1): c += at(x1 + (x2 - x1) * k // n, y1 + (y2 - y1) * k // n) + [ev(0, 0, 0)]
+    touch(c + UP())
+def flog(name):
+    s = "\n".join(l for l in adb("logcat", "-d", "-v", "time", "-s", "flutter").splitlines() if re.search(r"Finger|onPointDown|Scale", l, re.I)); print("log after %s:\n%s" % (name, s)); adb("logcat", "-c"); return s
 def panel(rx, name):
     tap(*BAR["mouse"]); time.sleep(2); o = sel(name); p = find(rx, o)
     if p: tap(*p); time.sleep(2)
-    q = [b for s, b, c in dump(name + "-2") if c and not s and b[0] > 850 and 1300 < b[1] < 1700]; print("panel close button:", q)
+    q = [b for s, b, c in dump(name + "-2") if c and not s and b[0] > 850 and 1300 < b[1] < 1700]
     tap(*(((q[0][0] + q[0][2]) // 2, (q[0][1] + q[0][3]) // 2) if q else CLOSE_PANEL)); time.sleep(2); shot(name + "-closed")
 # 1. mouse mode: the finger moves the pointer, a tap clicks where the pointer is
 link(); time.sleep(30); shot("session"); adb("logcat", "-c")
-finger(300, 1100, 700, 1250); shot("mouse-finger"); print("log after a finger move:\n" + flog()); adb("logcat", "-c")
-swipe(300, 1100, 500, 1150, 1500); shot("mouse-swipe"); print("log after a swipe:\n" + flog()); adb("logcat", "-c")
-tap(540, 1100); time.sleep(2); shot("mouse-tap"); print("log after a tap:\n" + flog()); adb("logcat", "-c")
+finger(300, 1100, 520, 1180); shot("mouse-finger"); s = flog("a finger move"); result("one finger counts as one", s.count("onPointDown") == 1 and "oneFingerPan" in s and "twoFinger" not in s, "")
+tap(540, 1100); time.sleep(2); shot("mouse-tap"); flog("a tap")
 # 2. touch mode: a tap clicks where the finger is
-panel(r"(?i)touch mode", "touch-panel"); shot("touch-ready")
-tap(540, 1060); time.sleep(1); tap(300, 1450); time.sleep(2); shot("touch-taps"); print("log after touch taps:\n" + flog())
-tap(*BAR["keyboard"]); time.sleep(5); sel("keyboard"); adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
+panel(r"(?i)touch mode", "touch-panel"); tap(540, 1060); time.sleep(1); tap(300, 1450); time.sleep(2); shot("touch-taps"); flog("touch taps")
+tap(*BAR["keyboard"]); time.sleep(5); sel("keyboard"); tap(647, 1868); tap(807, 1717); time.sleep(2); shot("typed-hi")
+adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
 adb("shell", "am", "force-stop", P); time.sleep(3)
 # 3. files: phone to computer and back
 import hashlib
 data = os.urandom(1_000_000); name = "rd-send-%s.bin" % hashlib.sha256(data).hexdigest()[:16]; open(name, "wb").write(data)
-print(adb("root")); time.sleep(5); home = "/sdcard/Android/data/%s/files" % P
+home = "/sdcard/Android/data/%s/files" % P
 adb("push", name, home + "/" + name); u = adb("shell", "stat -c %%U /data/data/%s" % P).split()[-1]; adb("shell", "chown %s %s/%s" % (u, home, name))
 SWAP, PASTE = (724, 2252), (852, 2252)
 link("file-transfer"); time.sleep(30); o = sel("files"); q = find("rd-send", o); result("phone file screen lists the test file", bool(q), [s for s, _, _ in o if s][:14])
@@ -78,6 +97,6 @@ adb("shell", "am", "force-stop", P); adb("shell", "setprop persist.sys.locale he
 sh(["bash", "-c", "timeout 200 adb wait-for-device shell 'while [ \"$(getprop sys.boot_completed)\" != 1 ] || ! dumpsys window | grep -q mCurrentFocus; do sleep 2; done'"], 220); time.sleep(25)
 adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(40); o = sel("he-start"); result("app opens in Hebrew", any(re.search("[א-ת]", s) for s, _, _ in o), [s for s, _, _ in o if s][:10])
 link(); time.sleep(30); tap(300, 1450); time.sleep(1); tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
-for x, y in ((56, 1872), (808, 1872), (700, 1720), (916, 1720)): tap(x, y)
+for x, y in ((58, 1878), (807, 1878), (700, 1720), (913, 1722)): tap(x, y)
 time.sleep(3); shot("he-typed")
 print("failed checks:", FAILED)

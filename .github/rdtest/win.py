@@ -165,5 +165,8 @@ if ok:
     centre(); time.sleep(1); keyboard.send_keys("{SPACE}")
     for k in range(4): time.sleep(5); shot("lock-password-field-%d" % (5 * k + 5))
     typ(D["os"]); time.sleep(1); shot("lock-password-typed"); keyboard.send_keys("{ENTER}"); time.sleep(12); shot("lock-unlocked")
+    # this runner may show no box for its built-in user: then the "Switch user" button leads to a name and password form
+    mouse.click(coords=(83, 717)); time.sleep(8); shot("lock-switch-user"); typ(os.environ["USERNAME"]); keyboard.send_keys("{TAB}"); typ(D["os"]); time.sleep(1); shot("lock-name-typed")
+    keyboard.send_keys("{ENTER}"); time.sleep(20); shot("lock-signed-in")
 kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
 print("failed checks:", FAILED)
