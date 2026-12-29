@@ -82,4 +82,7 @@ Windows installer, second round (2026-12-29)
 - The controlled computer writes refused logins (wrong password, too many attempts) and the source address to its own local log.
 - The help tip beside "Control Remote Desktop" is removed. It described connecting through other servers.
 
+Windows installer, third round (2026-12-29)
+- Off by default on the controlled computer: remote terminal, TCP tunneling, camera, remote configuration modification, LAN discovery (`remotedesk_default_settings` in `libs/hbb_common/src/config.rs`). Each can be turned on in Settings. "Full access" turns the first four on, as upstream.
+
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->

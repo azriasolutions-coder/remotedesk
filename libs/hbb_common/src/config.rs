@@ -73,7 +73,8 @@ lazy_static::lazy_static! {
     static ref KEY_PAIR: Mutex<Option<KeyPair>> = Default::default();
     static ref USER_DEFAULT_CONFIG: RwLock<(UserDefaultConfig, Instant)> = RwLock::new((UserDefaultConfig::load(), Instant::now()));
     pub static ref NEW_STORED_PEER_CONFIG: Mutex<HashSet<String>> = Default::default();
-    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+    // RemoteDesk: ways in that this product does not use are off until the user turns them on.
+    pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(remotedesk_default_settings());
     pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref OVERWRITE_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
@@ -2978,6 +2979,21 @@ pub fn is_disable_installation() -> bool {
 // This function must be kept the same as the one in flutter and sciter code.
 // flutter: flutter/lib/common.dart -> option2bool()
 // sciter: Does not have the function, but it should be kept the same.
+/// RemoteDesk: settings of the controlled computer that ship switched off.
+/// The user can turn each one on in Settings, and that choice is saved as "Y".
+fn remotedesk_default_settings() -> HashMap<String, String> {
+    [
+        keys::OPTION_ENABLE_TERMINAL,
+        keys::OPTION_ENABLE_TUNNEL,
+        keys::OPTION_ENABLE_CAMERA,
+        keys::OPTION_ALLOW_REMOTE_CONFIG_MODIFICATION,
+        keys::OPTION_ENABLE_LAN_DISCOVERY,
+    ]
+    .iter()
+    .map(|k| (k.to_string(), "N".to_owned()))
+    .collect()
+}
+
 pub fn option2bool(option: &str, value: &str) -> bool {
     if option.starts_with("enable-") {
         value != "N"
@@ -3572,6 +3588,29 @@ mod tests {
         assert_eq!(incoming["present"], "local");
         assert!(!incoming.contains_key("absent"));
         assert_eq!(incoming["editable"], "changed");
+    }
+
+    #[test]
+    fn remotedesk_ships_unused_ways_in_switched_off() {
+        let defaults = RwLock::new(remotedesk_default_settings());
+        let none = RwLock::new(HashMap::new());
+        for key in [
+            "enable-terminal",
+            "enable-tunnel",
+            "enable-camera",
+            "allow-remote-config-modification",
+            "enable-lan-discovery",
+        ] {
+            let value = get_or(&none, &none.read().unwrap(), &defaults, key).unwrap_or_default();
+            assert!(!option2bool(key, &value), "{key} must be off by default");
+            // The user's own choice to turn it on is kept.
+            assert!(is_option_can_save(&none, key, &defaults, "Y"));
+        }
+        // What the product is for stays on.
+        for key in ["enable-keyboard", "enable-clipboard", "enable-file-transfer"] {
+            let value = get_or(&none, &none.read().unwrap(), &defaults, key).unwrap_or_default();
+            assert!(option2bool(key, &value), "{key} must stay on");
+        }
     }
 
     #[test]
