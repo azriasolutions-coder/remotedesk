@@ -13,7 +13,7 @@ def hebrew(e):
     log("layout", "hebrew %s" % bool(U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("0000040D", 1), 0)))
 def english(e): U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("00000409", 1), 0); log("layout", "english")
 r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
-last = {"text": "", "clip": "", "desk": ""}
+last = {"text": "", "clip": "", "desk": "", "ptr": None}
 import ctypes
 from ctypes import wintypes
 U = ctypes.WinDLL("user32", use_last_error=True); U.OpenInputDesktop.restype = wintypes.HANDLE
@@ -29,6 +29,8 @@ def poll():
     try: c = r.clipboard_get()
     except Exception: c = ""
     if c != last["clip"]: last["clip"] = c; log("clip", c[:200])
+    p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); p = [p.x, p.y]
+    if p != last["ptr"]: last["ptr"] = p; log("pointer", p)
     k = input_desktop()
     if k != last["desk"]: last["desk"] = k; log("desktop", k)
     r.after(500, poll)

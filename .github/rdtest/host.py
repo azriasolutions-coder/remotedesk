@@ -104,6 +104,7 @@ def install():
     o = sh([EXE, "--password", pw])[1]; result("permanent password set from an administrator command", "Done" in o, o.replace(pw, "***"))
     cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
     result("password is not stored as plain text", pw not in cfg, "")
+    if os.environ.get("WHO") == "win": result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
     rc, o = sh(["net", "user", os.environ["USERNAME"], osw]); result("throwaway Windows password for the lock screen test", rc == 0, "")
     b = os.urandom(3_000_000); open(os.path.expanduser("~/rd-recv-%s.bin" % hashlib.sha256(b).hexdigest()[:16]), "wb").write(b)
@@ -157,25 +158,28 @@ def direct():
     result("direct route on one computer", any("establish TCP" in x or "establish UDP" in x or "punch" in x and "used to" in x for x in l), " ; ".join(l).replace(d["id"], "<id>"))
 def box(answer):
     # the uninstall question, answered with real keys. None: only read it
-    from pywinauto import Desktop, keyboard
+    from pywinauto import Desktop
     from PIL import ImageGrab
     for _ in range(30):
         time.sleep(1)
         w = [x for x in Desktop(backend="win32").windows(class_name="#32770") if x.window_text() == "RemoteDesk"]
         if w: break
     else: return ""
-    time.sleep(1); s = " | ".join(c.window_text() for c in w[0].children() if c.window_text()); ImageGrab.grab().save("out/screens/uninstall-question-%s.png" % answer.strip("{}")); w[0].set_focus()
-    keyboard.send_keys(answer); return s
+    time.sleep(1); s = " | ".join(c.window_text() for c in w[0].children() if c.window_text()); d = w[0].send_message(0x400) & 0xffff
+    try: ImageGrab.grab().save("out/screens/uninstall-question-%d.png" % answer)
+    except OSError as e: print("grab", e)
+    result("the default button is No: keep the settings", d == 7, "default button id %d (6 yes, 7 no, 2 cancel)" % d)
+    w[0].post_message(0x111, answer, 0); return s
 def uninstall():
     a = json.load(open("before.json")); t = time.time(); final, who = os.environ.get("FINAL") == "1", os.environ.get("WHO"); remove = False
     os.makedirs("out/screens", exist_ok=True)
     if not final: subprocess.Popen([EXE, "--uninstall"])
     elif who == "win":
-        subprocess.Popen([EXE, "--uninstall"]); s = box("{ESC}"); time.sleep(8); result("uninstall asks", "ID" in s or "מזהה" in s, s)
+        subprocess.Popen([EXE, "--uninstall"]); s = box(2); time.sleep(8); result("uninstall asks", "ID" in s or "מזהה" in s, s)
         result("cancel leaves it installed", svc().startswith("Running") and os.path.exists(EXE), svc()[:12]); t = time.time()
-        subprocess.Popen([EXE, "--uninstall"]); s = box("{ENTER}"); result("Enter is the safe choice: keep the settings", bool(s), "")
+        subprocess.Popen([EXE, "--uninstall"]); s = box(7); result("asked again, answered No", bool(s), "")
     elif who == "android":
-        remove = True; subprocess.Popen([EXE, "--uninstall"]); s = box("{TAB}{TAB}{ENTER}"); result("uninstall question in Hebrew", "מזהה" in s, s)
+        remove = True; subprocess.Popen([EXE, "--uninstall"]); s = box(6); result("uninstall question in Hebrew", "מזהה" in s, s)
     else:
         i = get_id(); subprocess.Popen([EXE, "--uninstall", "--silent"])
         while time.time() - t < 90 and (svc() or os.path.exists(EXE)): time.sleep(2)

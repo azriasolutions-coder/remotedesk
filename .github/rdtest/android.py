@@ -36,29 +36,48 @@ def long(x, y): adb("shell", "input", "swipe", str(x), str(y), str(x), str(y), "
 def swipe(a, b, c, d, ms=500): adb("shell", "input", "swipe", *map(str, (a, b, c, d, ms))); time.sleep(1.5)
 BAR = {"close": (64, 2336), "keyboard": (314, 2336), "mouse": (440, 2336), "more": (692, 2336)}
 adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
-# 1. screen, pointer, click, typing
-link(); time.sleep(30); shot("session"); swipe(300, 1100, 750, 1250); swipe(300, 1100, 600, 1200); shot("pointer-moved"); tap(540, 1100); tap(540, 1100); time.sleep(2); shot("clicked")
-tap(*BAR["mouse"]); time.sleep(2); sel("mouse-panel")
-p = find(r"(?i)touch mode"); 
-if p: tap(*p); time.sleep(2); sel("touch-panel")
-adb("shell", "input", "keyevent", "4"); time.sleep(2); shot("after-panel")
-tap(540, 1000); time.sleep(1); tap(300, 1450); time.sleep(1); shot("touch-taps")
-tap(*BAR["keyboard"]); time.sleep(4); sel("keyboard"); adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
-print("ime:", adb("shell", "settings get secure default_input_method; ime list -s"))
+CLOSE_PANEL = (972, 1520)
+def flog(): return "\n".join(l for l in adb("logcat", "-d", "-v", "time", "-s", "flutter").splitlines() if re.search(r"Finger|onPointDown|Scale|tap", l, re.I))
+def finger(x1, y1, x2, y2, n=12):
+    # a finger that goes down, moves in small steps and goes up
+    c = ["input motionevent DOWN %d %d" % (x1, y1)] + ["input motionevent MOVE %d %d" % (x1 + (x2 - x1) * k // n, y1 + (y2 - y1) * k // n) for k in range(1, n + 1)] + ["input motionevent UP %d %d" % (x2, y2)]
+    adb("shell", "; ".join(c)); time.sleep(1.5)
+def panel(rx, name):
+    tap(*BAR["mouse"]); time.sleep(2); o = sel(name); p = find(rx, o)
+    if p: tap(*p); time.sleep(2)
+    q = [b for s, b, c in dump(name + "-2") if c and not s and b[0] > 850 and 1300 < b[1] < 1700]; print("panel close button:", q)
+    tap(*(((q[0][0] + q[0][2]) // 2, (q[0][1] + q[0][3]) // 2) if q else CLOSE_PANEL)); time.sleep(2); shot(name + "-closed")
+# 1. mouse mode: the finger moves the pointer, a tap clicks where the pointer is
+link(); time.sleep(30); shot("session"); adb("logcat", "-c")
+finger(300, 1100, 700, 1250); shot("mouse-finger"); print("log after a finger move:\n" + flog()); adb("logcat", "-c")
+swipe(300, 1100, 500, 1150, 1500); shot("mouse-swipe"); print("log after a swipe:\n" + flog()); adb("logcat", "-c")
+tap(540, 1100); time.sleep(2); shot("mouse-tap"); print("log after a tap:\n" + flog()); adb("logcat", "-c")
+# 2. touch mode: a tap clicks where the finger is
+panel(r"(?i)touch mode", "touch-panel"); shot("touch-ready")
+tap(540, 1060); time.sleep(1); tap(300, 1450); time.sleep(2); shot("touch-taps"); print("log after touch taps:\n" + flog())
+tap(*BAR["keyboard"]); time.sleep(5); sel("keyboard"); adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
 adb("shell", "am", "force-stop", P); time.sleep(3)
-# 2. files: phone to computer and back
+# 3. files: phone to computer and back
 import hashlib
 data = os.urandom(1_000_000); name = "rd-send-%s.bin" % hashlib.sha256(data).hexdigest()[:16]; open(name, "wb").write(data)
 print(adb("root")); time.sleep(5); home = "/sdcard/Android/data/%s/files" % P
-print(adb("shell", "ls -la /sdcard/Android/data/%s /sdcard/Android/data/%s/files" % (P, P)))
 adb("push", name, home + "/" + name); u = adb("shell", "stat -c %%U /data/data/%s" % P).split()[-1]; adb("shell", "chown %s %s/%s" % (u, home, name))
+SWAP, PASTE = (724, 2252), (852, 2252)
 link("file-transfer"); time.sleep(30); o = sel("files"); q = find("rd-send", o); result("phone file screen lists the test file", bool(q), [s for s, _, _ in o if s][:14])
-if q: long(*q); sel("files-long"); 
-p = find(r"^Remote", ui())
-if p: tap(*p); time.sleep(3); sel("files-remote")
-# 3. Hebrew phone: same app, Hebrew interface and keyboard
+if q: long(*q); tap(*SWAP); time.sleep(3); sel("files-remote"); tap(*PASTE); time.sleep(15); sel("files-sent")
+q = None
+for k in range(9):
+    q = find("rd-recv", ui())
+    if q: break
+    swipe(500, 1900, 500, 700, 700)
+sel("files-recv"); print("remote file found:", q)
+if q: long(*q); tap(*SWAP); time.sleep(3); tap(*PASTE); time.sleep(15); sel("files-received")
+o = adb("shell", "sha256sum %s/rd-recv-*" % home).split(); result("file fetched to the phone is identical", len(o) == 2 and o[0][:16] in o[1], o)
+# 4. Hebrew phone: same app, Hebrew interface and keyboard
 adb("shell", "am", "force-stop", P); adb("shell", "setprop persist.sys.locale he-IL"); adb("shell", "stop; start"); time.sleep(20)
 sh(["bash", "-c", "timeout 200 adb wait-for-device shell 'while [ \"$(getprop sys.boot_completed)\" != 1 ] || ! dumpsys window | grep -q mCurrentFocus; do sleep 2; done'"], 220); time.sleep(25)
 adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(40); o = sel("he-start"); result("app opens in Hebrew", any(re.search("[א-ת]", s) for s, _, _ in o), [s for s, _, _ in o if s][:10])
-link(); time.sleep(30); tap(*BAR["keyboard"]); time.sleep(5); sel("he-keyboard")
+link(); time.sleep(30); tap(300, 1450); time.sleep(1); tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
+for x, y in ((56, 1872), (808, 1872), (700, 1720), (916, 1720)): tap(x, y)
+time.sleep(3); shot("he-typed")
 print("failed checks:", FAILED)

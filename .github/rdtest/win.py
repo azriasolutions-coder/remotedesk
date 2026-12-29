@@ -162,8 +162,8 @@ result("file fetched from the remote computer is identical", bool(got) and all(s
 start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
 if ok:
     start("--connect", D["id"], "--password", D["pw"], wait=25); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
-    # this Windows asks for Ctrl+Alt+Del before the password, so the menu item is needed here
-    menu("Insert Ctrl + Alt + Del", "lock-sas"); time.sleep(6); shot("lock-password-field")
-    typ(D["os"]); keyboard.send_keys("{ENTER}"); time.sleep(10); shot("lock-unlocked")
+    centre(); time.sleep(1); keyboard.send_keys("{SPACE}")
+    for k in range(4): time.sleep(5); shot("lock-password-field-%d" % (5 * k + 5))
+    typ(D["os"]); time.sleep(1); shot("lock-password-typed"); keyboard.send_keys("{ENTER}"); time.sleep(12); shot("lock-unlocked")
 kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
 print("failed checks:", FAILED)
