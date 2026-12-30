@@ -2,7 +2,7 @@
 import sys, urllib.request
 PHASE = sys.argv.pop(1)
 from win_lib import *
-NEW = WHO == "safe"; OPEN = PHASE == "on" or not NEW
+NEW = WHO != "old"; OPEN = PHASE == "on" or not NEW
 def words(): probe(); return " | ".join(t for t in texts() if len(t) < 200).replace(D["id"], "<id>").replace(D["pw"], "***")
 def way(name, refusal, works, s):
     # open: it really worked. closed: the program said why. Anything else (offline, wrong password, nothing) fails both

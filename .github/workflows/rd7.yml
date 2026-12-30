@@ -1,0 +1,44 @@
+# TEST ONLY, branch test/windows-installer. The unit test for permissions carried by a connection request: passes with the fix, fails without it.
+name: TEST unit main program
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+env:
+  VCPKG_BINARY_SOURCES: "clear"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+jobs:
+  unit:
+    if: contains(github.event.head_commit.message, '[rd7]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: build-8 }
+      - uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+      - run: |
+          git log --oneline -1; sudo rm -rf /usr/local/lib/android /usr/share/dotnet; df -h / | tail -1
+          sudo apt-get -y update > /dev/null
+          sudo apt-get install -y clang cmake curl gcc git g++ libasound2-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libpam0g-dev nasm wget > /dev/null
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with: { vcpkgDirectory: "${{ runner.temp }}/vcpkg", vcpkgGitCommitId: "${{ env.VCPKG_COMMIT_ID }}" }
+      - run: $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -15
+      - name: with the fix
+        run: |
+          cargo test --locked --lib -- server::connection::test::remotedesk 2>&1 | tail -40 | tee fixed.txt
+          grep -q "test result: ok. 1 passed; 0 failed" fixed.txt
+      - name: without the fix the same test must fail
+        run: |
+          python3 - <<'P'
+          p = "src/server/connection.rs"; b = open(p, encoding="utf8", newline="").read().replace("\r\n", "\n"); a = "    ) -> Option<ControlPermissions> {\n        None\n    }"
+          assert b.count(a) == 1; open(p, "w", encoding="utf8", newline="").write(b.replace(a, a.replace("None", "_requested")))
+          P
+          git diff --ignore-space-at-eol | cat
+          cargo test --locked --lib -- server::connection::test::remotedesk 2>&1 | tail -40 | tee broken.txt || true
+          grep -q "test result: FAILED. 0 passed; 1 failed" broken.txt && grep "was opened by the request" broken.txt

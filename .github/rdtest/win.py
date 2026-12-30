@@ -166,7 +166,9 @@ print("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch
 ok = menu("Insert Ctrl + Alt + Del", "sas"); time.sleep(5); shot("sas-after"); result("Ctrl+Alt+Del menu item clicked", ok, "")
 if ok: keyboard.send_keys("{ESC}"); time.sleep(4); shot("sas-escaped")
 start("--connect", D["id"], "--password", D["pw"], "--relay", wait=25); drive("relay")
-keyboard.send_keys("{F9}"); time.sleep(35); shot("uac-prompt"); keyboard.send_keys("%y"); time.sleep(12); shot("uac-after")
+keyboard.send_keys("{F9}")
+# the first sign-in of the second administrator takes a while, on the Windows 11 computer longer. Alt+Y is the "Yes" of the prompt
+for k in range(3): time.sleep(45 if WHO == "win11" else 30); shot("uac-prompt-%d" % k); keyboard.send_keys("%y"); time.sleep(10); shot("uac-after-%d" % k)
 start("--file-transfer", D["id"], "--password", D["pw"], wait=25)
 for w in wins():
     if "File Transfer" in (w.window_text() or "") or D["id"] in (w.window_text() or "").replace(" ", ""):

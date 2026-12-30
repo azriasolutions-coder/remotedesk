@@ -45,13 +45,15 @@ def leave():
         ok = fetch("boot-%s-before" % WHO, "before", 240); result("control: the startup task can upload its report", ok, open("C:/rdboot/upload.log").read()[-200:] if os.path.exists("C:/rdboot/upload.log") else "no log")
         print(open("before/state.txt", encoding="utf-8-sig").read() if ok else "", flush=True); open("C:/rdboot/restarting", "w").write("x")
     if BOOT: print("start type before the restart:", service(), "last start:", ps("(Get-CimInstance Win32_OperatingSystem).LastBootUpTime"), flush=True); print(sh("shutdown /r /f /t 5"), flush=True); time.sleep(300); return
-    print("disconnect the screen:", sh("tsdiscon %d" % c[0]), flush=True); t, seen, last = time.time(), [], None
+    print("disconnect the screen:", sh("tsdiscon %d" % c[0]), flush=True); t, seen, last, asked = time.time(), [], None, time.time()
     # like after a restart: the service itself starts while nobody is signed in on the screen
     time.sleep(4); a = sh("net stop " + NAME); time.sleep(2); left = procs(); b = sh("net start " + NAME); result("service stopped and started again with nobody signed in", a[0] == 0 and b[0] == 0 and not [p for p in left if "--serv" in p[1]], "left while stopped: %s" % left)
     while time.time() - t < 60 * 25:
         s = console(); p = sorted(x[0] + " " + x[1].rsplit(" ", 1)[-1] for x in procs()); k = (s, tuple(p))
         if k != last: last = k; seen.append((int(time.time() - t), s, p)); print(int(time.time() - t), "s. screen session:", s, "processes:", p, flush=True)
-        if int(time.time() - t) % 5 == 0 and "done-" + WHO in artifacts(): break
+        if time.time() - asked > 40:
+            asked = time.time()
+            if "done-" + WHO in artifacts(): break
         time.sleep(4)
     empty = [x for x in seen if x[1][0] is not None and x[1][0] != c[0] and not x[1][1]]
     result("the screen was at the sign-in page with nobody signed in", bool(empty), empty[:1])

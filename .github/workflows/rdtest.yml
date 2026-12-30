@@ -7,7 +7,9 @@ permissions:
   contents: read
   actions: read
 env:
-  BUILD_RUN: "52516679038"
+  # the file meant for use, and how its SHA-256 begins: the tests stop if another file arrives
+  BUILD_RUN: "52698946849"
+  FILE: "2b98cc44e0b0782229a1f94385207026"
   FINAL: "1"
   APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
@@ -24,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
-      - run: pip install -q pynacl pillow pywinauto && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/*
+      - run: pip install -q pynacl pillow pywinauto && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
       - run: python .github/rdtest/host.py install
       - run: python .github/rdtest/host.py seal ${{ matrix.who }}
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -55,7 +57,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
-      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
       - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey(os.environ['WHO'])"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
@@ -88,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
-      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
       - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('limit')"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: pub-limit, path: pub/limit, retention-days: 1 }

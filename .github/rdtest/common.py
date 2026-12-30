@@ -27,7 +27,7 @@ def fetch(name, dest, wait=300):
             rc, o = sh(["gh", "run", "download", RUN, "-R", REPO, "-n", name, "-D", dest])
             if rc == 0: return True
             print("download", name, o[:200])
-        time.sleep(15)
+        time.sleep(25)
     return False
 def genkey(who):
     from nacl.public import PrivateKey

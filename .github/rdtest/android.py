@@ -74,6 +74,10 @@ tap(540, 1100); time.sleep(2); shot("mouse-tap"); flog("a tap")
 # 2. touch mode: a tap clicks where the finger is
 panel(r"(?i)touch mode", "touch-panel"); tap(540, 1060); time.sleep(1); tap(300, 1450); time.sleep(2); shot("touch-taps"); flog("touch taps")
 tap(*BAR["keyboard"]); time.sleep(5); sel("keyboard"); tap(647, 1868); tap(807, 1717); time.sleep(2); shot("typed-hi")
+# a word at the speed of a quick typist: real touches on the phone keyboard, a few letters a second
+def key(c): return (54 + 108 * "qwertyuiop".index(c), 1717) if c in "qwertyuiop" else (108 + 108 * "asdfghjkl".index(c), 1868)
+t = time.time(); touch([x for c in "typefastorder" for x in down(*key(c)) + ["sleep 0.04"] + UP() + ["sleep 0.06"]]); print("13 letters in %.1f seconds" % (time.time() - t - 1.5)); time.sleep(2); shot("typed-quick")
+# and what no hand can do: eight letters at once, sent by a program
 adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
 adb("shell", "am", "force-stop", P); time.sleep(3)
 # 3. files: phone to computer and back
@@ -101,7 +105,9 @@ link(); time.sleep(30)
 def tap(x, y): adb("shell", "input", "tap", str(x), str(y)); time.sleep(1.5)
 tap(*BAR["keyboard"]); time.sleep(6); sel("he-keyboard")
 # control: English text and the "." key of the same Hebrew keyboard. If these arrive and the letters do not, the letters are the problem
-adb("shell", "input", "text", "ctl"); time.sleep(3); tap(859, 2179); time.sleep(2); shot("he-control")
-for x, y in ((58, 1878), (807, 1878), (700, 1720), (913, 1722)): tap(x, y)
+[(adb("shell", "input", "text", c), time.sleep(.5)) for c in "ctl"]; time.sleep(2); tap(859, 2179); time.sleep(2); shot("he-control")
+SHALOM = ((58, 1878), (807, 1878), (700, 1720), (913, 1722))
+for x, y in SHALOM: tap(x, y)
 time.sleep(3); shot("he-typed")
+t = time.time(); adb("shell", "; ".join("input tap %d %d" % p for p in SHALOM)); print("4 Hebrew letters in %.1f seconds" % (time.time() - t)); time.sleep(3); shot("he-typed-again")
 print("failed checks:", FAILED)

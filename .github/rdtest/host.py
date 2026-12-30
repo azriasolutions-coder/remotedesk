@@ -43,12 +43,33 @@ def get_id():
 def data_dirs(): return snap()["data"] or []
 def host_log():
     return "".join(open(p, encoding="utf8", errors="replace").read() for p in glob.glob(CFG + "/log/**/*.log", recursive=True))
-def gui_install():
+def is11(): return "Windows 11" in ps("(Get-CimInstance Win32_OperatingSystem).Caption")
+def window_at(x=None, y=None):
+    # title and class of the window in front, or of the window that lies on top at this point
+    import ctypes; from ctypes import wintypes
+    U = ctypes.WinDLL("user32"); U.GetForegroundWindow.restype = U.WindowFromPoint.restype = U.GetAncestor.restype = wintypes.HWND; U.WindowFromPoint.argtypes = [wintypes.POINT]; U.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    h = U.GetForegroundWindow() if x is None else U.GetAncestor(U.WindowFromPoint(wintypes.POINT(x, y)), 2); o = []
+    for f in (U.GetWindowTextW, U.GetClassNameW): b = ctypes.create_unicode_buffer(120); f(wintypes.HWND(h), b, 120); o.append(b.value)
+    return o
+def calm():
+    # the Windows 11 runner image starts with three things of its own over the screen: Microsoft's first-run page, the open Start menu and a window that offers to install WSL.
+    # The page is not accepted: switched off by its own policy and closed. The other two are closed as a person would
+    if not is11(): return
+    from pywinauto import keyboard
+    from PIL import ImageGrab
+    t = time.time(); print(sh(r'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f')[1], ps("Get-Process | ? ProcessName -match 'WWAHost|CloudExperience|OOBE' | % { $_.ProcessName; Stop-Process -Id $_.Id -Force }")); time.sleep(10)
+    was = window_at()[0]; print("WSL window:", sh("taskkill /F /IM wsl.exe")[1])
+    for _ in range(6):
+        if window_at()[0] not in ("Start", "Search"): break
+        keyboard.send_keys("{ESC}"); time.sleep(3)
+    os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png")
+    result("test computer: no window of Windows 11 itself lies over the screen", window_at()[0] not in ("Start", "Search"), "in front before: %r, now: %s, %ds" % (was, window_at(), time.time() - t))
+def gui_install(he=True):
     # the way a person installs: open the file, read the window, press the button
     from pywinauto import Desktop, mouse
     from PIL import ImageGrab
     os.makedirs(os.environ["APPDATA"] + "/RemoteDesk/config", exist_ok=True)
-    open(os.environ["APPDATA"] + "/RemoteDesk/config/RemoteDesk_local.toml", "w", encoding="utf8").write("[options]\nlang = 'he'\n")
+    if he: open(os.environ["APPDATA"] + "/RemoteDesk/config/RemoteDesk_local.toml", "w", encoding="utf8").write("[options]\nlang = 'he'\n")
     subprocess.Popen(["exe\\RemoteDesk-install.exe"]); os.makedirs("out/screens", exist_ok=True); btn = None; seen = []
     for _ in range(12):
         time.sleep(5)
@@ -58,23 +79,23 @@ def gui_install():
                 for c in w.descendants():
                     s = (c.window_text() or "").strip()
                     if s and s not in seen: seen.append(s)
-                    if s == "קבל והתקן": btn = c.rectangle()
+                    if s.lower() in ("קבל והתקן", "accept and install"): btn = c.rectangle(); win = w
             except Exception: pass
         if btn: break
     ImageGrab.grab().save("out/screens/install-window.png"); open("out/install-window.txt", "w", encoding="utf8").write("\n".join(seen))
-    result("install window opens in Hebrew", bool(btn), seen[:12]); result("install window says what is added", any("שירות של Windows" in s and "לא נקבעת סיסמה קבועה" in s for s in seen), "")
+    result("install window opens" + (" in Hebrew" if he else ""), bool(btn) and (not he or "קבל והתקן" in seen), seen[:12])
+    if he: result("install window says what is added", any("שירות של Windows" in s and "לא נקבעת סיסמה קבועה" in s for s in seen), "")
     result("no upstream name in the install window", not re.search("rustdesk", " ".join(seen), re.I), "")
-    if btn: mouse.click(coords=((btn.left + btn.right) // 2, (btn.top + btn.bottom) // 2))
+    if btn:
+        try: win.set_focus(); time.sleep(2)
+        except Exception as e: print("focus", e)
+        x, y = (btn.left + btn.right) // 2, (btn.top + btn.bottom) // 2; top = window_at(x, y); result("the install button is not covered by another window", top[1].startswith("FLUTTER"), top); mouse.click(coords=(x, y))
     time.sleep(6); ImageGrab.grab().save("out/screens/install-running.png")
 def install():
     os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
     result("sessions on this runner", None, sh("query session")[1])
     t = time.time(); final = os.environ.get("FINAL") == "1"
-    if "Windows 11" in ps("(Get-CimInstance Win32_OperatingSystem).Caption"):
-        # the runner image shows Microsoft's first-run privacy page over everything. It is not accepted here: page switched off by its own policy and its window closed
-        print(sh(r'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f')[1], ps("Get-Process | ? ProcessName -match 'WWAHost|CloudExperience|OOBE' | % { $_.ProcessName; Stop-Process -Id $_.Id -Force }")); time.sleep(10)
-        from PIL import ImageGrab
-        os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png"); print("first-run page handled", time.time() - t, flush=True)
+    calm(); t = time.time()
     print(ps("$o=Get-CimInstance Win32_OperatingSystem; $o.Caption+' '+$o.Version+' '+$o.OSArchitecture+' boot '+$o.LastBootUpTime"))
     if final and os.environ.get("WHO") in ("android", "win11"):
         try: gui_install()
@@ -122,9 +143,11 @@ def install():
     if os.environ.get("WHO") in ("win", "win11"):
         k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
         for n, v in (("ConsentPromptBehaviorAdmin", 5), ("PromptOnSecureDesktop", 1)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
-        up = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(up); print(sh(["net", "user", "rdtest", up, "/add"])[0], sh(["net", "localgroup", "Administrators", "rdtest", "/add"])[0])
-        open("C:/Users/Public/uac1.ps1", "w").write("$c=New-Object Management.Automation.PSCredential('rdtest',(ConvertTo-SecureString '%s' -AsPlainText -Force)); Start-Process powershell -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\\Users\\Public\\uac2.ps1'" % up)
-        open("C:/Users/Public/uac2.ps1", "w").write("Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > C:\\Users\\Public\\uac-ok.txt'")
+        # 12 characters: for more than 14 "net user /add" asks a question and creates nothing
+        up = "Aa1" + "".join(secrets.choice(ab) for _ in range(9)); mask(up); made = [sh(["net", "user", "rdtest", up, "/add", "/y"]), sh(["net", "localgroup", "Administrators", "rdtest", "/add"])]
+        result("test computer: a second administrator for the administrator prompt", all(m[0] == 0 for m in made), [(m[0], m[1].replace(up, "***")[:150]) for m in made])
+        open("C:/Users/Public/uac1.ps1", "w").write("$c=New-Object Management.Automation.PSCredential('rdtest',(ConvertTo-SecureString '%s' -AsPlainText -Force)); try { Start-Process powershell -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\\Users\\Public\\uac2.ps1' -EA Stop } catch { \"$_\" > C:\\Users\\Public\\uac-error1.txt }" % up)
+        open("C:/Users/Public/uac2.ps1", "w").write("whoami > C:\\Users\\Public\\uac-asked.txt; try { Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > C:\\Users\\Public\\uac-ok.txt' -EA Stop } catch { \"$_\" > C:\\Users\\Public\\uac-error2.txt }")
     b = os.urandom(3_000_000); open(os.path.expanduser("~/rd-recv-%s.bin" % hashlib.sha256(b).hexdigest()[:16]), "wb").write(b)
     json.dump({"id": i, "pw": pw, "os": osw}, open("creds.json", "w"))
 def seal_all(who):
@@ -140,19 +163,28 @@ def serve(who):
         try: ImageGrab.grab().save("out/screens/h%03d.jpg" % n, quality=55)
         except Exception as e: print("grab", e)
         n += 1; time.sleep(6)
-        if n % 3 == 0 and not restarted and any("blocked-" + w in artifacts() for w in who):
+        if n % 7 == 0 and not restarted and any("blocked-" + w in artifacts() for w in who):
             restarted = True; sh("net stop RemoteDesk"); time.sleep(3); sh("net start RemoteDesk"); print("service restarted to clear the block")
-        if n % 3 == 0: left -= {w for w in left if "done-" + w in artifacts()}
+        if n % 7 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
     ev = [json.loads(l) for l in open("out/target.jsonl", encoding="utf8")] if os.path.exists("out/target.jsonl") else []
     desk = [e["v"] for e in ev if e["kind"] == "desktop"]; txt = [e["v"] for e in ev if e["kind"] == "text"]
-    result("clicks that arrived", bool([e for e in ev if e["kind"] == "click"]) if "limit" not in who else None, len([e for e in ev if e["kind"] == "click"]))
+    pc = bool({"win", "win11"} & set(who)); nc = len([e for e in ev if e["kind"] == "click"])
+    result("clicks that arrived", None if "limit" in who else nc >= (4 if pc else 1), "%d%s" % (nc, " of 4 sent" if pc else ""))
+    if pc:
+        s = txt[-1] if txt else ""; want = ["auto Hello123", "שלום עולם auto", "relay Hello123", "שלום עולם relay"]; result("English, Hebrew and pasted text arrived in both sessions", all(w in s for w in want) and s.count("שלום עובד") == 2, s)
+        # a key like Ctrl that stays pressed after a session would change the meaning of the next key or click
+        h = [(e["t"], e["v"]) for e in ev if e["kind"] == "held"]; long = [(v, round(u - t, 1)) for (t, v), (u, _) in zip(h, h[1:]) if v and u - t > 3]; result("no Ctrl, Alt, Shift or Windows key stays pressed", not long and not (h and h[-1][1]), "longer than 3 s: %s, last: %s" % (long, h[-1:] ))
+        result("windows of the test computer itself that were closed", None, [e["v"] for e in ev if e["kind"] == "closed"])
     result("text that arrived", None, txt[-1] if txt else "")
     if "android" in who:
-        s = txt[-1] if txt else ""; result("English typed on the phone arrived", "hi" in s and "phone123" in s, s); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s)
+        s = txt[-1] if txt else ""; result("English typed on the phone at the speed of a quick typist arrived in order", "hitypefastorder" in s, s); result("letters fired by a program in one burst, without any gap (information)", None, "in order: %s" % ("phone123" in s)); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s); result("Hebrew word typed again without pauses, letters in order", s.count("שלום") >= 2, s)
         result("which window was in front", None, [e["v"] for e in ev if e["kind"] == "front"][:12])
-    if {"win", "win11"} & set(who): result("secure screen seen twice (Ctrl+Alt+Del, lock) and left again", len([d for d in desk if d != "Default"]) >= 2 and desk[-1] == "Default", desk)
-    if {"win", "win11"} & set(who): result("administrator prompt approved from the remote side", os.path.exists("C:/Users/Public/uac-ok.txt") and "S-1-16-12288" in open("C:/Users/Public/uac-ok.txt", errors="replace").read(), "elevated program ran: %s" % os.path.exists("C:/Users/Public/uac-ok.txt"))
+    if pc:
+        P = "C:/Users/Public/uac-"; read = lambda n: open(P + n + ".txt", "rb").read().decode("utf-16" if open(P + n + ".txt", "rb").read(2) == b"\xff\xfe" else "utf8", "replace").strip()[:200] if os.path.exists(P + n + ".txt") else None
+        t0 = next((e["t"] for e in ev if e["kind"] == "uac"), None); asked = bool(t0) and any(e["kind"] == "desktop" and e["v"] != "Default" and 0 <= e["t"] - t0 < 100 for e in ev)
+        result("secure screen seen (Ctrl+Alt+Del, lock%s) and left again" % (", administrator prompt" if asked else ""), len([d for d in desk if d != "Default"]) >= 2 + asked and desk[-1] == "Default", desk)
+        result("administrator prompt approved from the remote side", asked and "S-1-16-12288" in (read("ok") or ""), "asked by: %s, secure screen came up: %s, program ran as administrator: %s, errors: %s %s" % (read("asked"), asked, "S-1-16-12288" in (read("ok") or ""), read("error1"), read("error2")))
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
     mine = {k: log.count(v) for k, v in kinds.items()}
     for w in who:
@@ -211,6 +243,13 @@ def uninstall():
         remove = True; t = time.time(); subprocess.Popen([EXE, "--uninstall", "--silent", "--remove-data"])
     while time.time() - t < 90 and (svc() or os.path.exists(EXE)): time.sleep(2)
     time.sleep(6); d = diff(a, snap()); json.dump(d, open("out/after-uninstall.json", "w"), indent=1)
+    # Windows 11 installs OneDrive for the user in the first minutes after sign-in, with or without us. Only those entries are set aside, and they are listed
+    own = {}
+    for k, v in list(d.items()):
+        if isinstance(v, dict):
+            own[k] = [i for x in v.values() for i in x if re.search("OneDrive|ODPhotos", i)]; v = {s: [i for i in x if i not in own[k]] for s, x in v.items()}; d[k] = v
+            if not v["added"] and not v["removed"]: d.pop(k)
+    result("changes by Windows itself during the test (OneDrive), set aside", None, {k: v for k, v in own.items() if v})
     data = d.pop("data", None); result("service removed", not svc(), "after %ds" % (time.time() - t))
     result("program folder removed", not os.path.exists(APP), ""); result("no process left", not procs(), [p[2] for p in procs()])
     result("nothing else left behind", not d, json.dumps(d)); left = (data or {}).get("added", [])

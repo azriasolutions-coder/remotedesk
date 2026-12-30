@@ -21,7 +21,7 @@ elif STEP == "watch":
 elif BOOT:
     n, gone = back_after(1500, True); shot("after-restart"); result("computer went away during the restart", gone is not None, "after %ss" % gone); result("reachable again after a real restart, before anyone signed in", n is not None, "after %ss" % n)
 else:
-    time.sleep(20); n, _ = back_after(300, False); shot("nobody-signed-in"); result("reachable with nobody signed in", n is not None, "after %ss" % n)
+    time.sleep(90); n, _ = back_after(300, False); shot("nobody-signed-in"); result("reachable with nobody signed in", n is not None, "after %ss" % n)
     if n is not None:
         centre(); time.sleep(1); keyboard.send_keys("{SPACE}"); time.sleep(10); shot("sign-in-page")
         for k in range(2):

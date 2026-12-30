@@ -1,5 +1,5 @@
 # TEST ONLY. A window on the controlled computer that records what really arrives: clicks, text, clipboard.
-import json, os, time, tkinter as tk
+import json, os, subprocess, sys, time, tkinter as tk
 F = open("out/target.jsonl", "a", encoding="utf8", buffering=1)
 def log(kind, v): F.write(json.dumps({"t": round(time.time(), 1), "kind": kind, "v": v}, ensure_ascii=False) + "\n")
 r = tk.Tk(); r.title("rd-target"); r.attributes("-fullscreen", True); r.attributes("-topmost", True)
@@ -16,7 +16,8 @@ def uac(e):
     # a program that asks for administrator rights, started by a normal administrator user, as on a home computer
     import subprocess; log("uac", "asked"); subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:/Users/Public/uac1.ps1"], creationflags=0x08000000)
 r.bind_all("<F9>", uac); r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
-last = {"text": "", "clip": "", "desk": "", "ptr": None, "own": None, "since": 0}
+WIN11 = sys.getwindowsversion().build >= 22000
+last = {"text": "", "clip": "", "desk": "", "ptr": None, "own": None, "since": 0, "title": None, "held": [], "over": 0}
 import ctypes
 from ctypes import wintypes
 U = ctypes.WinDLL("user32", use_last_error=True); U.OpenInputDesktop.restype = wintypes.HANDLE
@@ -36,9 +37,15 @@ def poll():
     p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); p = [p.x, p.y]
     if p != last["ptr"]: last["ptr"] = p; log("pointer", p)
     # typing goes to the window in front. When another window takes that place it is recorded, and on the phone test taken back after a while
-    h = U.GetForegroundWindow(); own = h == U.GetAncestor(r.winfo_id(), 2)
-    if own != last["own"]:
-        t = ctypes.create_unicode_buffer(80); U.GetWindowTextW(h, t, 80); last["own"] = own; last["since"] = time.time(); log("front", "this window" if own else "another window: " + t.value)
+    h = U.GetForegroundWindow(); own = h == U.GetAncestor(r.winfo_id(), 2); t = ctypes.create_unicode_buffer(80); U.GetWindowTextW(h, t, 80); now = "" if own else t.value
+    if own != last["own"] or now != last["title"]:
+        last["own"] = own; last["title"] = now; last["since"] = time.time(); log("front", "this window" if own else "another window: " + now)
+    if WIN11 and not own:
+        # windows of the Windows 11 runner image itself (its Start menu, the offer to install WSL) are closed and counted. A real computer does not have them in the way
+        if "wsl.exe" in now: subprocess.Popen(["taskkill", "/F", "/IM", "wsl.exe"], creationflags=0x08000000); log("closed", now)
+        elif now in ("Start", "Search") and time.time() - last["since"] > 1.5: last["since"] = time.time(); U.keybd_event(0x1B, 1, 0, 0); U.keybd_event(0x1B, 1, 2, 0); log("closed", now)
+    held = [n for n, v in (("Shift", 0x10), ("Ctrl", 0x11), ("Alt", 0x12), ("Win", 0x5B)) if U.GetAsyncKeyState(v) & 0x8000]
+    if held != last["held"]: last["held"] = held; log("held", held)
     if not own and os.environ.get("WHO") == "android" and time.time() - last["since"] > 6: last["since"] = time.time(); r.lift(); x.focus_force(); log("front", "taken back")
     k = input_desktop()
     if k != last["desk"]: last["desk"] = k; log("desktop", k)

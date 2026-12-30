@@ -1,7 +1,7 @@
 # TEST ONLY. The controlled computer: which ways in are open with the shipped defaults, and after the owner switches them on.
 import http.server, socket, threading
 from host import *
-WHO = os.environ["WHO"]; NEW = WHO == "safe"; PUB = "C:/Users/Public"
+WHO = os.environ["WHO"]; NEW = WHO != "old"; UPG = WHO == "up"; PUB = "C:/Users/Public"
 KEYS = ["enable-terminal", "enable-tunnel", "enable-camera", "allow-remote-config-modification", "enable-lan-discovery"]
 def grab(n):
     from PIL import ImageGrab
@@ -30,49 +30,71 @@ def local_cfg():
 def all_cfg():
     o = ps("Get-Content '%s\\config\\RemoteDesk2.toml' -EA Ignore" % CFG); c = {"service: " + l.split("=")[0].strip(): l.split("=", 1)[1].strip()[:60] for l in o.splitlines() if "=" in l and not re.search("rendezvous|nat_type|serial|key|local-ip", l)}
     c.update(local_cfg()); return c
+def items():
+    # what can be read in the windows of our program, with its place on the screen
+    from pywinauto import Desktop
+    r = []
+    for w in Desktop(backend="uia").windows():
+        try:
+            if w.class_name().startswith("FLUTTER"): r += [((c.window_text() or "").strip(), c.rectangle()) for c in w.descendants()]
+        except Exception: pass
+    return r
+def rows(): items(); time.sleep(2); return [q for t, q in items() if t.lower() in ("light", "dark", "follow system")]
+def program(): return hashlib.sha256(open(APP + "\\librustdesk.dll", "rb").read()).hexdigest()[:16] if os.path.exists(APP + "\\librustdesk.dll") else "none"
+def put(folder):
+    subprocess.run([folder + "\\RemoteDesk-install.exe", "--silent-install"], timeout=400); t = time.time()
+    while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
+    result("service running", svc().startswith("Running"), "%s, from %s" % (svc()[:12], folder)); time.sleep(8)
+def upgrade(i):
+    # the new file over the previous one, by clicking in its window like a person. No setting is touched before or after
+    was = program(); lan("previous version", True); result("options in the previous version", None, {k: option(k) for k in KEYS})
+    gui_install(he=False); t = time.time()
+    while time.time() - t < 180 and (program() in (was, "none") or not svc().startswith("Running")): time.sleep(3)
+    time.sleep(15); now = program(); result("new file installed over the previous one from the window", now not in (was, "none") and svc().startswith("Running"), "program %s before, %s after, service %s" % (was, now, svc()[:12]))
+    if now == was: put("exe")
+    result("same ID after the upgrade", get_id() == i, ""); result("what was saved before the upgrade is still there", None, sorted(all_cfg()))
 def prepare():
-    os.makedirs("out", exist_ok=True); subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240); t = time.time()
-    while time.time() - t < 120 and not svc().startswith("Running"): time.sleep(2)
-    result("service running", svc().startswith("Running"), svc()[:12]); time.sleep(8)
+    os.makedirs("out", exist_ok=True); calm(); put("exe-old" if UPG else "exe")
     i = get_id(); mask(i or "none"); ab = string.ascii_letters + string.digits; pw = "".join(secrets.choice(ab) for _ in range(17)) + "7aZ"; mask(pw)
     result("password set", "Done" in sh([EXE, "--password", pw])[1], ""); nonce = secrets.token_hex(12)
     json.dump({"id": i, "pw": pw, "nonce": nonce}, open("creds.json", "w"))
+    if UPG: upgrade(i)
     result("options as shipped", None, {k: option(k) for k in KEYS})
     lan("shipped", not NEW)
     # the settings window of the controlled computer, left open for the remote click sweep
     from pywinauto import Desktop, mouse
-    subprocess.Popen([EXE]); time.sleep(20); pos = {}
-    def items():
-        r = []
-        for w in Desktop(backend="uia").windows():
-            try:
-                if w.class_name().startswith("FLUTTER"): r += [((c.window_text() or "").strip(), c.rectangle()) for c in w.descendants()]
-            except Exception: pass
-        return r
+    from ctypes import windll
+    subprocess.Popen([EXE]); time.sleep(20)
+    for _ in range(12):
+        if [t for t, _ in items() if len(t) > 3]: break
+        time.sleep(6)
     for w in Desktop(backend="uia").windows():
         try:
             if w.class_name().startswith("FLUTTER"): w.maximize(); w.set_focus()
         except Exception as e: print("window", e)
     time.sleep(3); items(); time.sleep(2); L = items(); print([x[0][:30] for x in L if x[0]][:40]); grab("settings-0")
     # the settings button beside "minimize" has no readable name
-    from ctypes import windll
-    mouse.click(coords=(windll.user32.GetSystemMetrics(0) - 95, 14)); time.sleep(6)
-    items(); time.sleep(2); L = items(); grab("settings-1"); print([(x[0][:30], x[1].left, x[1].top) for x in L if x[0]][:60])
-    r = [q for t, q in L if t.lower() in ("light", "dark", "follow system")]
+    for k in range(3):
+        mouse.click(coords=(windll.user32.GetSystemMetrics(0) - 95, 14)); time.sleep(6 + 10 * k); r = rows(); grab("settings-1")
+        if len(r) >= 2: break
+    print([(x[0][:30], x[1].left, x[1].top) for x in items() if x[0]][:60])
     result("settings window open for the remote click test", len(r) >= 2, [(q.left, q.top, q.right, q.bottom) for q in r])
     os.makedirs("creds", exist_ok=True)
-    json.dump({"x": min(q.left for q in r) + 12, "top": min(q.top for q in r) + 8} if r else {}, open("creds/spot.json", "w"))
+    json.dump({"x": min(q.left for q in r) + 12, "top": min(q.top for q in r) + 8} if len(r) >= 2 else {}, open("creds/spot.json", "w"))
     json.dump(all_cfg(), open("cfg-a.json", "w"))
 def hold(name, minutes=22):
-    t, n = time.time(), 0
+    t, n, w11 = time.time(), 0, is11()
     while time.time() - t < 60 * minutes:
         n += 1; grab("%s-%03d" % (name, n)); time.sleep(6)
-        if n % 3 == 0 and name in artifacts(): return True
+        if w11: sh("taskkill /F /IM wsl.exe")
+        if n % 6 == 0 and name in artifacts(): return True
     return False
 def check(phase, before, want):
     # want: is this way in expected to be open now?
     a = json.load(open(before)); b = all_cfg(); ch = {k: "%s -> %s" % (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)}
-    result("%s: remote clicks %s settings on this computer" % (phase, "change" if want["config"] else "do not change"), bool(ch) == want["config"], ch)
+    # "nothing changed" counts only when there was something to click on: the settings window open, before the clicks and still now
+    before_ok, still = bool(json.load(open("creds/spot.json"))), len(rows()); grab(phase + "-after-clicks")
+    result("%s: remote clicks %s settings on this computer" % (phase, "change" if want["config"] else "do not change"), before_ok and bool(ch) == want["config"] and (want["config"] or still >= 2), "%s, settings window open before: %s, rows still on the screen: %d" % (ch, before_ok, still))
     ran = os.path.exists("%s/term%s" % (PUB, phase[:2])); result("%s: a command typed in the remote terminal %s here" % (phase, "ran" if want["ways"] else "did not run"), ran == want["ways"], "folder made by the command: %s" % ran)
 def server():
     n = json.load(open("creds.json"))["nonce"].encode()
