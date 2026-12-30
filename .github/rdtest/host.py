@@ -59,6 +59,8 @@ def calm():
     from PIL import ImageGrab
     t = time.time(); print(sh(r'reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\OOBE" /v DisablePrivacyExperience /t REG_DWORD /d 1 /f')[1], ps("Get-Process | ? ProcessName -match 'WWAHost|CloudExperience|OOBE' | % { $_.ProcessName; Stop-Process -Id $_.Id -Force }")); time.sleep(10)
     was = window_at()[0]; print("WSL window:", sh("taskkill /F /IM wsl.exe")[1])
+    # on 30.12 this window came up in the middle of a word and took three letters. On this throwaway machine it may not start any more: a small program that ends at once starts in its place
+    print("WSL blocked:", sh(r'reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\wsl.exe" /v Debugger /t REG_SZ /d "C:\Windows\System32\systray.exe" /f')[1])
     for _ in range(6):
         if window_at()[0] not in ("Start", "Search"): break
         keyboard.send_keys("{ESC}"); time.sleep(3)
@@ -158,8 +160,18 @@ def seal_all(who):
     for w in who:
         ok = fetch("pub-" + w, "pubs/" + w, 720); result("controller ready: " + w, ok)
         if ok: seal(w, d)
+MID = {}
+def lock_in_the_middle():
+    # RD-13: locks this computer as soon as the first part of the file rd-mid-... is here
+    import ctypes
+    while True:
+        p = glob.glob(os.path.expanduser("~/rd-mid-*"))
+        if p:
+            size = max(os.path.getsize(x) for x in p); ok = ctypes.windll.user32.LockWorkStation(); MID.update(size=size, locked=bool(ok), names=[os.path.basename(x) for x in p]); print("locked in the middle:", MID, flush=True); return
+        time.sleep(.1)
 def serve(who):
     from PIL import ImageGrab
+    if {"win", "win11"} & set(who): import threading; threading.Thread(target=lock_in_the_middle, daemon=True).start()
     os.makedirs("out/screens", exist_ok=True); subprocess.Popen([sys.executable, ".github/rdtest/target.py"])
     left, t, n, restarted = set(who), time.time(), 0, False
     while left and time.time() - t < 60 * int(os.environ.get("HOLD_MIN", "25")):
@@ -182,9 +194,11 @@ def serve(who):
     result("text that arrived", None, txt[-1] if txt else "")
     if "android" in who:
         s = txt[-1] if txt else ""; result("English typed on the phone at the speed of a quick typist arrived in order", "hitypefastorder" in s, s); result("letters fired by a program in one burst, without any gap (information)", None, "in order: %s" % ("phone123" in s)); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s); result("Hebrew word typed again without pauses, letters in order", s.count("שלום") >= 2, s)
-        L = [l.strip() for l in s.split("\n")]; result("whole English words from the phone keyboard (swiped, and a suggestion that completes) arrived whole", "keyboard" in L and "thanks" in L, L)
+        L = [l.strip() for l in s.split("\n")]; new = os.environ.get("APK_FIXED") == "1"; result("whole English words from the phone keyboard (swiped, and a suggestion that completes) arrived whole", "keyboard" in L and "thanks" in L, L)
         result("whole Hebrew words from the phone keyboard (swiped, two in a row, and a suggestion that completes) arrived whole", all(w in L for w in ("מקלדת", "שלום עולם", "תודה")), L)
-        result("a suggestion that replaces letters already typed arrived as chosen, English and Hebrew", "hello" in L[-6:] and "שלום" in L, L[-4:])
+        # the store version of the phone app has a known fault here, and the code says exactly what comes out of it. It is seen here once, and must be gone in the version with the fix
+        if new: result("a suggestion that replaces letters already typed arrived as chosen, English and Hebrew", "hello" in L[-6:] and "שלום" in L, L[-4:])
+        else: result("store version of the phone app, known fault with replaced letters (information)", None, "as the code says (heloo, שלמו): %s, arrived: %s" % ("heloo" in L and "שלמו" in L, L[-4:]))
         result("a word swiped by finger on the phone's own keyboard (information)", None, L[1:2])
         result("which window was in front", None, [e["v"] for e in ev if e["kind"] == "front"][:12])
     if pc:
@@ -200,6 +214,12 @@ def serve(who):
             result("refusals: the service log agrees with the other computer (" + w + ")", None if os.environ.get("FINAL") != "1" else mine == theirs and mine["wrong"] > 0, "service log %s, other computer %s" % (mine, theirs))
     for p in glob.glob(os.path.expanduser("~/rd-send-*.bin")):
         b = open(p, "rb").read(); result("file received from the other computer is identical", hashlib.sha256(b).hexdigest()[:16] in p, "%s %d bytes" % (os.path.basename(p), len(b)))
+    if pc:
+        p = glob.glob(os.path.expanduser("~/rd-mid-*.bin")); b = open(p[0], "rb").read() if p else b""
+        result("locked in the middle of a series: the running copy ended well", bool(p and MID.get("locked") and MID["size"] < 80_000_000) and hashlib.sha256(b).hexdigest()[:16] in p[0], "at the lock %s bytes were here, at the end %d of 80000000" % (MID.get("size"), len(b)))
+        n = glob.glob(os.path.expanduser("~/rd-nxt-*")); result("locked in the middle of a series: nothing of the next file came", bool(p) and not n, [os.path.basename(x) for x in n])
+        k = [e["v"] for e in ev if e["kind"] == "copied"]; result("control: something was copied here while the screen was locked", bool(k) and not any("failed" in x for x in k), k[:4])
+        result("the service log says why files were refused", "files refused: this computer is locked" in log, log.count("files refused: this computer is locked"))
     result("policy after the session", None, repr(snap()["sas"])); keep = re.compile(r"SAS|login|password|relay|punch|connection|session|error|direct|file", re.I); tot = 0
     with open("out/host-log.txt", "w", encoding="utf8") as f:
         for p in glob.glob(CFG + "/log/**/*.log", recursive=True):

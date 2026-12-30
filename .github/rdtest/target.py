@@ -29,6 +29,7 @@ def input_desktop():
     if not h: return "refused %d" % ctypes.get_last_error()
     b = ctypes.create_unicode_buffer(64); U.GetUserObjectInformationW(h, 2, b, 128, None); U.CloseDesktop(h); return b.value
 def poll():
+    now_ = time.time()
     s = x.get("1.0", "end-1c")
     if s != last["text"]: last["text"] = s; log("text", s)
     try: c = r.clipboard_get()
@@ -48,6 +49,12 @@ def poll():
     if held != last["held"]: last["held"] = held; log("held", held)
     if not own and os.environ.get("WHO") == "android" and time.time() - last["since"] > 6: last["since"] = time.time(); r.lift(); x.focus_force(); log("front", "taken back")
     k = input_desktop()
-    if k != last["desk"]: last["desk"] = k; log("desktop", k)
+    if k != last["desk"]: last["desk"] = k; last["left"] = now_; log("desktop", k)
+    # while the normal desktop is away for longer, something is copied here again and again, as another program or Windows itself would
+    if k != "Default" and now_ - last.get("left", now_) > 10 and now_ - last.get("copied", 0) > 5:
+        last["copied"] = now_
+        if "LogonUI" not in subprocess.run(["tasklist", "/FI", "IMAGENAME eq LogonUI.exe"], capture_output=True, text=True, creationflags=0x08000000).stdout: r.after(500, poll); return  # an administrator prompt, not a locked screen
+        try: r.clipboard_clear(); r.clipboard_append("copied behind the lock %d" % now_); r.update(); log("copied", "copied behind the lock %d" % now_)
+        except Exception as e: log("copied", "failed: %s" % e)
     r.after(500, poll)
 log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); poll(); r.mainloop()

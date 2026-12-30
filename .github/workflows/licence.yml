@@ -1,0 +1,26 @@
+# TEST ONLY, branch test/windows-installer. Reads the licence of Microsoft's evaluation image before anybody accepts it, and measures the machine.
+# Installs no Windows and starts no virtual machine. The image itself is deleted at once and never uploaded.
+name: TEST licence text and measures
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+jobs:
+  licence:
+    if: contains(github.event.head_commit.message, '[licence]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ltsc-26100, url: "https://go.microsoft.com/fwlink/?linkid=2289029&clcid=0x409&culture=en-us&country=us" }
+          - { name: 26h2-26300, url: "https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us" }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: .github }
+      - run: bash .github/rdtest/licence.sh "${{ matrix.name }}" "${{ matrix.url }}"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "licence-${{ matrix.name }}", path: out, retention-days: 3 }

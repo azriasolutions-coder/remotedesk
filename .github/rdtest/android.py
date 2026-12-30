@@ -28,6 +28,9 @@ print(adb("install", "-g", "apk/" + [f for f in os.listdir("apk") if f.endswith(
 result("app installed", "package:" in adb("shell", "pm", "path", P), adb("shell", "dumpsys package %s | grep -E 'versionCode|primaryCpuAbi'" % P))
 adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(45); shot("start"); o = dump("start"); result("app opens", any(s for s, _, _ in o), [s for s, _, _ in o if s][:12])
 
+T = "com.android.localtransport/.LocalTransport"; b = adb("shell", "bmgr enable true; bmgr transport %s; bmgr backupnow %s" % (T, P), t=120); fl = adb("shell", "dumpsys package %s | grep -m1 pkgFlags" % P)
+new = os.environ.get("APK_FIXED") == "1"; took = "ALLOW_BACKUP" in fl
+result("nothing of the app goes into the phone's backup" if new else "store version: the phone's backup takes the app's files (information)", (not took and "not allowed" in b) if new else None, "flags: %s, backup: %s" % (fl.strip(), b[-160:]))
 def sel(name):
     o = dump(name); shot(name); return o
 def find(rx, o=None):
@@ -120,7 +123,19 @@ t = time.time(); adb("shell", "; ".join("input tap %d %d" % p for p in SHALOM));
 # 5. whole words. A swiped word or a chosen suggestion is handed to the app in one piece, sometimes in place of letters that were typed before.
 # The test keyboard does exactly these two calls (word-keyboard/Words.java), so what was handed over is known to the letter
 import base64
-print(adb("install", "-g", "words/words.apk")); adb("shell", "am", "force-stop", P); print(adb("shell", "ime enable test.wordkeyboard/.Words; ime set test.wordkeyboard/.Words")); time.sleep(3); adb("logcat", "-c")
+adb("logcat", "-c"); t = time.time(); print(adb("install", "-g", "words/words.apk")); adb("shell", "am", "force-stop", P); IME = "test.wordkeyboard/.Words"
+# 30.12: "Unknown input method". My guess is that it was switched on before Android had listed it. The times below show whether that is so:
+# listed after some seconds = the guess was right. Listed at once, or never = it was wrong, and the lines after it say what Android thinks of it
+seen = []
+for _ in range(45):
+    ok = IME in adb("shell", "ime list -a -s").split(); seen.append((round(time.time() - t, 1), ok))
+    if ok: break
+    time.sleep(2)
+print("listed after the install, seconds and yes or no:", seen[:3], "...", seen[-1]); result("test keyboard: listed by Android (information, was my guess about 30.12 right)", None, "asked %d times, first answer %s, last %s" % (len(seen), seen[0], seen[-1]))
+if not seen[-1][1]:
+    print(adb("shell", "pm path test.wordkeyboard; dumpsys package test.wordkeyboard | grep -iE 'InputMethod|Service|permission|stopped|enabled' | head -40")); print(adb("logcat", "-d", "-v", "time", "-s", "InputMethodManagerService:*", "InputMethodInfo:*", "PackageManager:*")[-4000:])
+print(adb("shell", "ime enable %s; ime set %s" % (IME, IME))); time.sleep(3); now = adb("shell", "settings get secure default_input_method").strip(); KEYS = now == IME
+result("control: the test keyboard is the keyboard of the phone", KEYS, now); adb("logcat", "-c")
 link(); time.sleep(30); tap(*BAR["keyboard"]); time.sleep(6); sel("words-keyboard"); sent = 0
 def line(*steps):
     global sent

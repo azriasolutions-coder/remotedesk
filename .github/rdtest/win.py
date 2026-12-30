@@ -60,7 +60,7 @@ def drive(tag):
     typ("%s Hello123" % tag); keyboard.send_keys("{ENTER}{F8}"); time.sleep(1); typ("akuo gucs"); keyboard.send_keys("{F7}{ENTER}"); time.sleep(2); shot(tag + "-typed")
     pyperclip.copy("שלום עולם %s" % tag); time.sleep(2); keyboard.send_keys("^v"); time.sleep(3); shot(tag + "-pasted")
     keyboard.send_keys("^a"); time.sleep(.5); keyboard.send_keys("^c"); time.sleep(3)
-    c = pyperclip.paste(); result(tag + ": copy from the remote computer back", "Hello123" in c and "שלום" in c, repr(c[:80]))
+    c = pyperclip.paste(); result(tag + ": copy from the remote computer back, the text of this session", "%s Hello123" % tag in c and "שלום עולם %s" % tag in c, repr(c[-80:]))
     keyboard.send_keys("{END}{ENTER}")
 def find(label):
     for w in wins():
@@ -181,18 +181,46 @@ mouse.click(coords=(690, 139)); time.sleep(2); typ("rd-recv"); time.sleep(2); mo
 mouse.click(coords=(461, 192)); time.sleep(12); shot("files-received"); s = dump("files")
 got = glob.glob(os.path.expanduser("~/rd-recv-*.bin")); same = [hashlib.sha256(open(p, "rb").read()).hexdigest()[:16] in p for p in got]
 result("file fetched from the remote computer is identical", bool(got) and all(same), [os.path.basename(p) for p in got])
-start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
-if ok:
-    start("--connect", D["id"], "--password", D["pw"], wait=25); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
+def language(code):
+    kill(); p = os.environ["APPDATA"] + "/RemoteDesk/config/RemoteDesk_local.toml"; s = open(p, encoding="utf8").read() if os.path.exists(p) else ""; new = "lang = '%s'" % code
+    s = re.sub(r"(?m)^lang\s*=.*$", new, s) if re.search(r"(?m)^lang\s*=", s) else s.replace("[options]", "[options]\n" + new) if "[options]" in s else s + "\n[options]\n" + new + "\n"; open(p, "w", encoding="utf8").write(s)
+def files_window(wait=25):
+    start("--file-transfer", D["id"], "--password", D["pw"], wait=wait)
+    for w in wins():
+        if "File Transfer" in (w.window_text() or "") or D["id"] in (w.window_text() or "").replace(" ", ""):
+            try: w.maximize(); w.set_focus()
+            except Exception as e: print(e)
+    time.sleep(3)
+def send_file(name, tag):
+    # the filter of our own side, the first line, the button "send"
+    mouse.click(coords=(304, 139)); time.sleep(1); keyboard.send_keys("^a"); typ(name); time.sleep(2); mouse.click(coords=(110, 253)); time.sleep(1); shot(tag + "-selected"); mouse.click(coords=(317, 192))
+EN, HE = "The computer is locked. Unlock its screen first", "המחשב נעול. פותחים אותו במסך"
+def unlock(tag):
     centre(); time.sleep(1); keyboard.send_keys("{SPACE}")
-    for k in range(4): time.sleep(5); shot("lock-password-field-%d" % (5 * k + 5))
-    typ(D["os"]); time.sleep(1); shot("lock-password-typed"); keyboard.send_keys("{ENTER}"); time.sleep(12); shot("lock-unlocked")
+    for k in range(4): time.sleep(5); shot("%s-password-field-%d" % (tag, 5 * k + 5))
+    typ(D["os"]); time.sleep(1); shot(tag + "-password-typed"); keyboard.send_keys("{ENTER}"); time.sleep(12); shot(tag + "-unlocked")
     inside = lambda: all(abs(a - b) < 12 for a, b in zip(ImageGrab.grab().convert("RGB").getpixel((900, 150)), (7, 59, 54)))  # the green of our own test window: the desktop is open
     if not inside():
         # this runner may show no box for its built-in user: then the "Switch user" button leads to a name and password form
-        mouse.click(coords=(83, 717)); time.sleep(8); shot("lock-switch-user"); keyboard.send_keys("{ENTER}"); time.sleep(6); shot("lock-password-box")
+        mouse.click(coords=(83, 717)); time.sleep(8); shot(tag + "-switch-user"); keyboard.send_keys("{ENTER}"); time.sleep(6); shot(tag + "-password-box")
         # the runner first tries its old password by itself and shows "incorrect, OK". After OK the password box is ready
-        if not inside(): typ(D["os"]); time.sleep(1); shot("lock-password-in-box"); keyboard.send_keys("{ENTER}"); time.sleep(20); shot("lock-signed-in")
-    result("locked computer opened from the other side with the Windows password", inside(), "")
+        if not inside(): typ(D["os"]); time.sleep(1); shot(tag + "-password-in-box"); keyboard.send_keys("{ENTER}"); time.sleep(20); shot(tag + "-signed-in")
+    return inside()
+start("--connect", D["id"], "--password", D["pw"], wait=25); ok = menu("Insert lock", "lock"); time.sleep(6); shot("lock-after"); result("lock menu item clicked", ok, "")
+if ok:
+    # RD-13: no files behind the lock, and the other side reads why. The picture still comes
+    for code, text in (("en", EN), ("he", HE)):
+        language(code); files_window(); s = dump("locked-files-" + code); shot("locked-files-" + code)
+        result("locked: a connection for files is refused and says why (%s)" % code, any(text in x for x in s) and not any("rd-recv" in x for x in s), s[:14])
+    language("en"); pyperclip.copy("mine"); start("--connect", D["id"], "--password", D["pw"], wait=40); shot("lock-new-connection"); result("new connection to a locked computer", remote_rect() is not None, "")
+    c = pyperclip.paste(); result("locked: text that is copied on the computer does not come over", c == "mine", repr(c[:60]))
+    result("locked computer opened from the other side with the Windows password", unlock("lock"), "")
+    # locked in the middle: the computer locks itself as soon as the first bytes of this file arrive there
+    a, b = os.urandom(80_000_000), os.urandom(200_000); kill()
+    mid, nxt = ("rd-%s-%s.bin" % (n, hashlib.sha256(x).hexdigest()[:16]) for n, x in (("mid", a), ("nxt", b)))
+    for n, x in ((mid, a), (nxt, b)): open(os.path.expanduser("~/" + n), "wb").write(x)
+    files_window(); send_file("rd-mid", "middle"); time.sleep(120); shot("middle-sent"); send_file("rd-nxt", "next"); time.sleep(3); s = dump("middle-next"); shot("next-refused")
+    result("locked in the middle of a series: the next file is refused and says why", any(EN in x for x in s), s[-14:])
+    start("--connect", D["id"], "--password", D["pw"], wait=25); result("opened again after the lock in the middle", unlock("again"), "")
 kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
 print("failed checks:", FAILED)
