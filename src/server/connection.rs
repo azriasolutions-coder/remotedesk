@@ -718,6 +718,8 @@ impl Connection<'_> {
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
+        #[cfg(test)]
+        test::let_in_if_asked(&mut conn);
         let addr = hbb_common::try_into_v4(addr);
         if !conn.on_open(addr).await {
             conn.closed = true;
@@ -5576,8 +5578,10 @@ impl Connection<'_> {
         {
             #[cfg(target_os = "macos")]
             privacy_mode::macos::turn_off_before_lock(self.inner.id());
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(all(not(test), not(any(target_os = "android", target_os = "ios"))))]
             lock_screen().await;
+            #[cfg(test)]
+            test::count_a_lock();
         }
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let data = if self.chat_unanswered || self.file_transferred && cfg!(feature = "flutter") {
@@ -8282,6 +8286,158 @@ mod test {
         drop(controller);
         assert!(hbb_common::timeout(5000, connection).await.is_ok());
         assert_eq!(unauthorized_count(), 0);
+    }
+
+    // "Lock after the session ends" (RD-10): whatever ends a session that was let in, the
+    // computer must not stay open. A session runs here over a real connection. Two things are
+    // replaced: it is let in without a login, and a lock is counted instead of done.
+    struct LetIn {
+        inner: ConnInner,
+        from_cm: mpsc::UnboundedSender<ipc::Data>,
+        from_authed: mpsc::UnboundedSender<ipc::Data>,
+    }
+
+    thread_local! {
+        static LET_IN_WITH_LOCK: std::cell::Cell<Option<bool>> = Default::default();
+        static LET_IN: std::cell::RefCell<Option<LetIn>> = Default::default();
+        static LOCKS: std::cell::Cell<usize> = Default::default();
+    }
+
+    pub(super) fn count_a_lock() {
+        LOCKS.with(|n| n.set(n.get() + 1));
+    }
+
+    pub(super) fn let_in_if_asked(conn: &mut Connection<'_>) {
+        let Some(lock) = LET_IN_WITH_LOCK.with(|x| x.take()) else {
+            return;
+        };
+        conn.authorized = true;
+        conn.unauthorized_id = None;
+        conn.keyboard = true;
+        conn.lock_after_session_end = lock;
+        let from_cm = conn.start_cm_ipc_para.as_ref().unwrap().tx_from_cm.clone();
+        let let_in = LetIn {
+            inner: conn.inner.clone(),
+            from_cm,
+            from_authed: conn.tx_from_authed.clone(),
+        };
+        LET_IN.with(|x| *x.borrow_mut() = Some(let_in));
+    }
+
+    // Ends one session by `end` and tells how often the computer was locked. The other side
+    // stays connected and reads nothing, like a phone that lost its network, unless `end`
+    // drops it.
+    async fn locks_when_a_session_ends(
+        lock: bool,
+        end: impl FnOnce(&mut LetIn, &mut Option<Stream>),
+    ) -> usize {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        LET_IN_WITH_LOCK.with(|x| x.set(Some(lock)));
+        LOCKS.with(|n| n.set(0));
+        let (served, controller, addr) = stalled_incoming().await;
+        let mut controller = Some(controller);
+        let started = Instant::now();
+        let session = tokio::spawn(crate::server::create_tcp_connection(
+            crate::server::new_for_test(),
+            served,
+            addr,
+            false,
+            Default::default(),
+        ));
+        let mut let_in = None;
+        for _ in 0..200 {
+            let_in = LET_IN.with(|x| x.borrow_mut().take());
+            if let_in.is_some() {
+                break;
+            }
+            hbb_common::sleep(0.02).await;
+        }
+        end(&mut let_in.expect("the session started"), &mut controller);
+        let ended = hbb_common::timeout(40_000, session).await;
+        assert!(matches!(ended, Ok(Ok(Ok(())))), "the session ended");
+        // The rule of 30 seconds without an answer locks by itself and would hide the fault.
+        assert!(
+            started.elapsed() < Duration::from_secs(28),
+            "it ended by the 30 second rule, not by the ending under test"
+        );
+        LOCKS.with(|n| n.get())
+    }
+
+    // More than the buffers of a connection hold, so that a write waits for the other side.
+    const TOO_MUCH: usize = 64;
+
+    #[tokio::test]
+    async fn remotedesk_lock_when_the_picture_cannot_be_sent() {
+        let locks = locks_when_a_session_ends(true, |session, _| {
+            for _ in 0..TOO_MUCH {
+                let mut frames = EncodedVideoFrames::new();
+                frames.frames.push(EncodedVideoFrame {
+                    data: vec![1u8; 1 << 20].into(),
+                    ..Default::default()
+                });
+                let mut frame = VideoFrame::new();
+                frame.set_vp9s(frames);
+                session.inner.send(Arc::new(msg(|m| m.set_video_frame(frame))));
+            }
+        })
+        .await;
+        assert_eq!(locks, 1, "the computer stayed open");
+    }
+
+    #[tokio::test]
+    async fn remotedesk_lock_when_anything_else_cannot_be_sent() {
+        let locks = locks_when_a_session_ends(true, |session, _| {
+            for _ in 0..TOO_MUCH {
+                let chat = ChatMessage {
+                    text: "x".repeat(1 << 20),
+                    ..Default::default()
+                };
+                session.inner.send(Arc::new(misc_msg(|m| m.set_chat_message(chat))));
+            }
+        })
+        .await;
+        assert_eq!(locks, 1, "the computer stayed open");
+    }
+
+    #[tokio::test]
+    async fn remotedesk_lock_when_the_service_is_stopped() {
+        let locks = locks_when_a_session_ends(true, |session, _| {
+            session.inner.send(Arc::new(misc_msg(|m| m.set_stop_service(true))));
+        })
+        .await;
+        assert_eq!(locks, 1, "the computer stayed open");
+    }
+
+    #[tokio::test]
+    async fn remotedesk_lock_when_the_connection_window_fails() {
+        let locks = locks_when_a_session_ends(true, |session, _| {
+            session.from_cm.send(ipc::Data::CmErr("window lost".into())).ok();
+        })
+        .await;
+        assert_eq!(locks, 1, "the computer stayed open");
+    }
+
+    #[tokio::test]
+    async fn remotedesk_lock_control_when_the_other_side_leaves() {
+        let locks = locks_when_a_session_ends(true, |_, controller| drop(controller.take())).await;
+        assert_eq!(locks, 1, "an ordinary end locks once");
+    }
+
+    #[tokio::test]
+    async fn remotedesk_lock_control_not_without_the_option() {
+        let locks = locks_when_a_session_ends(false, |_, controller| drop(controller.take())).await;
+        assert_eq!(locks, 0, "nobody asked for a lock");
+    }
+
+    // Somebody else is connected and has just turned privacy mode on. A lock would hit them,
+    // and their own session locks when it ends.
+    #[tokio::test]
+    async fn remotedesk_lock_control_not_while_somebody_else_works() {
+        let locks = locks_when_a_session_ends(true, |session, _| {
+            session.from_authed.send(ipc::Data::Close).ok();
+        })
+        .await;
+        assert_eq!(locks, 0, "it locked the session of somebody else");
     }
 
     #[test]
