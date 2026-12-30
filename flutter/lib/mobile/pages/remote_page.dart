@@ -22,6 +22,7 @@ import '../../models/input_model.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
 import '../../models/shortcut_model.dart';
+import '../../models/soft_keyboard_utils.dart';
 import '../../utils/image.dart';
 import '../widgets/dialog.dart';
 import '../widgets/custom_scale_widget.dart';
@@ -384,13 +385,13 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     // leaves the caret inside paired punctuation, later insertions can replay
     // the closing symbol: "()" -> "(a)" sends ")" instead of "a". This is a
     // client text-diff issue, independent of the host keyboard layout.
-    if (newValue.length == oldValue.length) {
-      // ?
-    } else if (newValue.length < oldValue.length) {
-      final char = 'VK_BACK';
-      inputModel.inputKey(char);
-    } else {
-      final content = newValue.substring(oldValue.length);
+    final edit =
+        softKeyboardEdit(oldValue, newValue, filler: initText.length);
+    for (var i = 0; i < edit.backspaces; ++i) {
+      inputModel.inputKey('VK_BACK');
+    }
+    final content = edit.text;
+    if (content.isNotEmpty) {
       if (content.length > 1) {
         if (oldValue != '' &&
             content.length == 2 &&
