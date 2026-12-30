@@ -844,7 +844,7 @@ impl Connection<'_> {
                         ipc::Data::CmErr(e) => {
                             if e != "expected" {
                                 // cm closed before connection
-                                conn.on_close(&format!("connection manager error: {}", e), false).await;
+                                conn.on_close(&format!("connection manager error: {}", e), true).await;
                                 break;
                             }
                         }
@@ -1131,7 +1131,7 @@ impl Connection<'_> {
                                 }
                             }
                             Err(err) =>  {
-                                conn.on_close(&err.to_string(), false).await;
+                                conn.on_close(&err.to_string(), true).await;
                                 break;
                             }
                         }
@@ -1154,7 +1154,9 @@ impl Connection<'_> {
                         }
                     }
                     if let Err(err) = conn.stream.send(&value as &Message).await {
-                        conn.on_close(&err.to_string(), false).await;
+                        // The usual end when the other side lost its network: nobody is
+                        // there any more, so the computer must not stay open.
+                        conn.on_close(&err.to_string(), true).await;
                         break;
                     }
                 },
@@ -1177,7 +1179,7 @@ impl Connection<'_> {
                             match &m.union {
                                 Some(misc::Union::StopService(_)) => {
                                     conn.send_close_reason_no_retry("").await;
-                                    conn.on_close("stop service", false).await;
+                                    conn.on_close("stop service", true).await;
                                     break;
                                 }
                                 _ => {},
@@ -1204,7 +1206,7 @@ impl Connection<'_> {
                             #[cfg(not(target_os = "ios"))]
                             if let Some(msg_out) = crate::clipboard::get_msg_if_not_support_multi_clip(&conn.lr.version, &conn.lr.my_platform, _multi_clipboards) {
                                 if let Err(err) = conn.stream.send(&msg_out).await {
-                                    conn.on_close(&err.to_string(), false).await;
+                                    conn.on_close(&err.to_string(), true).await;
                                     break;
                                 }
                                 continue;
@@ -1215,7 +1217,7 @@ impl Connection<'_> {
 
                     let msg: &Message = &msg;
                     if let Err(err) = conn.stream.send(msg).await {
-                        conn.on_close(&err.to_string(), false).await;
+                        conn.on_close(&err.to_string(), true).await;
                         break;
                     }
                 },
