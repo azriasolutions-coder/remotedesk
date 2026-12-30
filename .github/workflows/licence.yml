@@ -13,8 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ltsc-26100, url: "https://go.microsoft.com/fwlink/?linkid=2289029&clcid=0x409&culture=en-us&country=us" }
+          # 26300 is the proof for everything that needs Windows 11. The other one is read only in case 26300 does not start
           - { name: 26h2-26300, url: "https://go.microsoft.com/fwlink/?LinkId=2382600&clcid=0x409&culture=en-us&country=us" }
+          - { name: ltsc-26100, url: "https://go.microsoft.com/fwlink/?linkid=2289029&clcid=0x409&culture=en-us&country=us" }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults: { run: { shell: bash } }

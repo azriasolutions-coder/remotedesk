@@ -7,9 +7,10 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "a551f4fb4643fa7e065ab96d783c65f1e797b487" # branch build-9
+  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # branch build-9
   FIX_LOCK: "cbfc5edfc4c224572300beeddda71cc2f3998a1a" # RD-10, the computer locks after every ending
   FIX_FILES: "a551f4fb4643fa7e065ab96d783c65f1e797b487" # RD-13, no files behind the lock
+  FIX_TERMINAL: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # RD-14, no terminal behind the lock without a user of Windows
   FIX_TYPING: "b17505027a251efe300a1117a89cd68fe0cff1d1" # replaced letters on the phone keyboard
 jobs:
   connection:
@@ -17,7 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     defaults: { run: { shell: bash } }
-    env: { VCPKG_BINARY_SOURCES: "clear", VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d", RUN: "cargo test --locked --lib", EXPECT: "python3 test-branch/.github/rdtest/expect.py" }
+    env: { VCPKG_BINARY_SOURCES: "clear", VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d", RUN: "cargo test --locked --lib --features unix-file-copy-paste", EXPECT: "python3 test-branch/.github/rdtest/expect.py" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 20 }
@@ -32,6 +33,7 @@ jobs:
       - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with: { vcpkgDirectory: "${{ runner.temp }}/vcpkg", vcpkgGitCommitId: "${{ env.VCPKG_COMMIT_ID }}" }
       - run: $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -15
+      # With copied files switched on: only then this computer compiles the part that Windows uses for them.
       # The two steps called "gate" come first. If one fails, nothing after it runs, and the PC and phone tests in rdtest.yml stop waiting at once
       - name: gate, the code compiles
         run: |
@@ -41,27 +43,19 @@ jobs:
         id: gate
         run: |
           $RUN -- remotedesk > now.txt 2>&1 || true; tail -60 now.txt
-          $EXPECT now.txt 18
+          $EXPECT now.txt 23
       - name: without the fix for the lock, the four endings must fail and the controls must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
           git show $FIX_LOCK | git apply -R && git diff --stat
           $RUN -- remotedesk > lock.txt 2>&1 || true; grep -E "^test |panicked|the computer stayed|^error" lock.txt || true; git checkout -q -- src
-          $EXPECT lock.txt 18 "remotedesk_lock_when_"
-      - name: without the fix for files, everything behind the lock must fail and the controls must pass
+          $EXPECT lock.txt 23 "remotedesk_lock_when_"
+      - name: without the rule for files and for a terminal, everything behind the lock must fail and the controls must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
-          git show $FIX_FILES | git apply -R && git diff --stat
+          git show $FIX_TERMINAL | git apply -R && git show $FIX_FILES | git apply -R && git diff --stat
           $RUN -- remotedesk > files.txt 2>&1 || true; grep -E "^test |panicked|^error" files.txt || true; git checkout -q -- src
-          $EXPECT files.txt 17 "remotedesk_files_(no_|a_running)"
-      - name: the same with copied files switched on, first without the fix and then with it
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
-        run: |
-          git show $FIX_FILES | git apply -R
-          $RUN --features unix-file-copy-paste -- remotedesk_files > pasted.txt 2>&1 || true; grep -E "^test |panicked|^error" pasted.txt || true; git checkout -q -- src
-          $EXPECT pasted.txt 9 "remotedesk_files_(no_|a_running)"
-          $RUN --features unix-file-copy-paste -- remotedesk > pasted-now.txt 2>&1 || true; tail -40 pasted-now.txt
-          $EXPECT pasted-now.txt 19
+          $EXPECT files.txt 22 "remotedesk_(files_(no_|a_running)|terminal_not_)"
   typing:
     # what the phone sends when its keyboard replaces letters that were typed before
     if: contains(github.event.head_commit.message, '[typing]')

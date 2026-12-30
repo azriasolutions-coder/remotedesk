@@ -139,8 +139,8 @@ def install():
     o = sh([EXE, "--password", pw])[1]; result("permanent password set from an administrator command", "Done" in o, o.replace(pw, "***"))
     cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
     result("password is not stored as plain text", pw not in cfg, "")
-    if os.environ.get("WHO") in ("win", "win11"): result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
-    if os.environ.get("WHO") in ("win", "win11"):
+    if os.environ.get("WHO") in PC + POINTS: result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
+    if os.environ.get("WHO") in PC + POINTS:
         k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"; print(sh('reg query "%s"' % k)[1]); print(sh(r'reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI"')[1])
         for n, v in (("dontdisplaylastusername", 0), ("DontDisplayLockedUserId", 1), ("HideFastUserSwitching", 0)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
@@ -154,6 +154,8 @@ def install():
         open("C:/Users/Public/uac1.ps1", "w").write("$c=New-Object Management.Automation.PSCredential('rdtest',(ConvertTo-SecureString '%s' -AsPlainText -Force)); try { Start-Process powershell -Credential $c -WorkingDirectory C:\\Users\\Public -ArgumentList '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\\Users\\Public\\uac2.ps1' -EA Stop } catch { \"$_\" > C:\\Users\\Public\\uac-error1.txt }" % up)
         open("C:/Users/Public/uac2.ps1", "w").write("whoami > C:\\Users\\Public\\uac-asked.txt; try { Start-Process cmd -Verb RunAs -ArgumentList '/c whoami /groups > C:\\Users\\Public\\uac-ok.txt' -EA Stop } catch { \"$_\" > C:\\Users\\Public\\uac-error2.txt }")
     b = os.urandom(3_000_000); open(os.path.expanduser("~/rd-recv-%s.bin" % hashlib.sha256(b).hexdigest()[:16]), "wb").write(b)
+    if os.environ.get("WHO") in POINTS:
+        for n in ("keep", "clip"): b = os.urandom(300_000); open(os.path.expanduser("~/rd-%s-%s.bin" % (n, hashlib.sha256(b).hexdigest()[:16])), "wb").write(b)
     json.dump({"id": i, "pw": pw, "os": osw}, open("creds.json", "w"))
 def seal_all(who):
     d = json.load(open("creds.json")); [mask(v) for v in d.values()]
@@ -169,9 +171,39 @@ def lock_in_the_middle():
         if p:
             size = max(os.path.getsize(x) for x in p); ok = ctypes.windll.user32.LockWorkStation(); MID.update(size=size, locked=bool(ok), names=[os.path.basename(x) for x in p]); print("locked in the middle:", MID, flush=True); return
         time.sleep(.1)
+def lock_after_a_file():
+    # locks this computer 6 seconds after the file rd-lockme.bin arrived, so that the window that sent it is finished
+    import ctypes
+    while not glob.glob(os.path.expanduser("~/rd-lockme*")): time.sleep(.5)
+    time.sleep(6); print("locked after a file:", ctypes.windll.user32.LockWorkStation(), flush=True)
+def judge(ev, log):
+    # the list of the security review, seen from the computer that is controlled
+    from datetime import datetime
+    desk = [(e["t"], e["v"]) for e in ev if e["kind"] == "desktop"]; mark = {e["v"]: e["t"] for e in ev if e["kind"] == "mark"}
+    away = lambda t: ([v for u, v in desk if u <= t] or ["Default"])[-1] != "Default"
+    lines = [(datetime.fromisoformat(m[1] + m[2]).timestamp(), m[3]) for m in re.finditer(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\.\d+ ([+-]\d\d:\d\d)\] (.*)", log)]
+    closed = lambda t, n=60: [l.split("Connection closed: ")[1][:90] for u, l in lines if t - 1 <= u <= t + n and "Connection closed: " in l]
+    home = [(e["t"], set(e["v"])) for e in ev if e["kind"] == "home"]; steps = [(t, sorted(b - a), sorted(a - b), away(t) or away(t - 1)) for (_, a), (t, b) in zip(home, home[1:])]
+    show = [("behind the lock" if s else "open", "came %s" % a if a else "", "went %s" % g if g else "") for _, a, g, s in steps]
+    result("locked: nothing on the disk of this computer was written, renamed or deleted", bool(home) and any(away(t) for t, _ in desk) and not any(s for *_, s in steps), show)
+    ever = set().union(*(b for _, b in home)) if home else set(); last = home[-1][1] if home else {"?"}
+    result("control, unlocked: the same clicks wrote, renamed and deleted here", any(x.startswith("rd-aft") for x in last) and "rd-keep-new.bin" in ever and not any(x.startswith("rd-keep") for x in last), show)
+    def after(name, limit):
+        t = mark.get(name); u = next((u for u, v in desk if t and u >= t and v != "Default"), None); s = round(u - t, 1) if u else None
+        return t, s, s is not None and s <= limit, "locked after %s s, what the service wrote: %s" % (s, closed(t) if t else "the mark did not arrive")
+    # the rule of 30 seconds without any answer ends it at the latest. The security review expects about 15 seconds on a direct connection
+    t, s, ok, how = after("cut", 45); admin = [e["v"] for e in ev if e["kind"] == "administrator"]; result("network cut in the middle of a moving picture: this computer locked itself", ok, "%s, the window in front runs as administrator: %s" % (how, admin))
+    t, u = mark.get("short cut"), mark.get("short cut over"); text = next((e["t"] for e in ev if e["kind"] == "text" and "back after five" in e["v"]), None)
+    result("network back after 5 seconds: the session goes on and nothing is locked", bool(t and u and text and t < text < u) and not any(t <= x <= u and v != "Default" for x, v in desk), "typed text arrived %s s after the cut, connections closed meanwhile: %s" % (round(text - t, 1) if t and text else None, closed(t, 50) if t else "no mark"))
+    result("ordinary end with the option: this computer locked itself", after("ordinary end", 25)[2], after("ordinary end", 25)[3])
+    on = next((e["t"] for e in ev if e["kind"] == "session" and e["v"]["saver"]), None); off = next((e["t"] for e in ev if e["kind"] == "session" and on and e["t"] > on and not e["v"]["saver"]), None)
+    during = [e["v"]["locked"] for e in ev if e["kind"] == "session" and on and on <= e["t"] < (off or 9e9)]; asked = [e["v"] for e in ev if e["kind"] == "saver"]
+    no = [l[-60:] for u, l in lines if on and on <= u <= (off or 9e9) and "Connection for files refused" in l]
+    result("screen saver that asks for the sign-in: a connection for files is refused", bool(no) if on else None, "%s, ran for %s s, Windows said locked: %s, refused: %s" % (asked, round((off or time.time()) - on) if on else "0: it did not start on this test computer, stays for the guest", during, no))
 def serve(who):
     from PIL import ImageGrab
     if {"win", "win11"} & set(who): import threading; threading.Thread(target=lock_in_the_middle, daemon=True).start()
+    if set(POINTS) & set(who): import threading; threading.Thread(target=lock_after_a_file, daemon=True).start()
     os.makedirs("out/screens", exist_ok=True); subprocess.Popen([sys.executable, ".github/rdtest/target.py"])
     left, t, n, restarted = set(who), time.time(), 0, False
     while left and time.time() - t < 60 * int(os.environ.get("HOLD_MIN", "25")):
@@ -184,6 +216,10 @@ def serve(who):
     result("controllers finished", not left, "still open: %s" % sorted(left))
     ev = [json.loads(l) for l in open("out/target.jsonl", encoding="utf8")] if os.path.exists("out/target.jsonl") else []
     desk = [e["v"] for e in ev if e["kind"] == "desktop"]; osw = json.load(open("creds.json"))["os"]; txt = [e["v"].replace(osw, "<password>") for e in ev if e["kind"] == "text"]
+    # the throwaway Windows password must not stay in the evidence, whole or half typed
+    part = re.compile("(%s)" % "|".join(re.escape(osw[:k]) for k in range(len(osw), 3, -1)))
+    if os.path.exists("out/target.jsonl"): open("out/target.jsonl", "w", encoding="utf8").writelines(json.dumps(dict(e, v=part.sub("<password>", e["v"])) if isinstance(e["v"], str) else e, ensure_ascii=False) + "\n" for e in ev)
+    if set(POINTS) & set(who): judge(ev, host_log())
     pc = bool({"win", "win11"} & set(who)); nc = len([e for e in ev if e["kind"] == "click"])
     result("clicks that arrived", None if "limit" in who else nc >= (4 if pc else 1), "%d%s" % (nc, " of 4 sent" if pc else ""))
     if pc:

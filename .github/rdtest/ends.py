@@ -3,9 +3,9 @@ Reads src/server/connection.rs of the folder given. A call on_close(..., false) 
 list below turns it red, so a new ending cannot come in without somebody deciding about it."""
 import re, sys
 KEEP = {  # endings that must not lock, and why
-    "privacy mode on by other": "somebody else is connected and works; their own session locks when it ends",
+    "privacy mode on by other": "somebody else is connected and works. Their own session locks at its end only if they ticked it too",
     "port forward": "a tunnel has no screen and cannot ask for a lock",
-    "switch sides": "the person at the computer takes over the session on purpose",
+    "switch sides": "the other side asks for it and this computer then shows theirs. If nobody is here it stays open: the guide says not to use it then",
 }
 src = open(sys.argv[1] + "/src/server/connection.rs", encoding="utf8").read().replace("\r\n", "\n")
 code = src[:src.index("\nmod test {")]

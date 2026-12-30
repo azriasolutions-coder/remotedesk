@@ -2,6 +2,7 @@
 import base64, json, os, subprocess, sys, time
 RUN, REPO = os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_REPOSITORY", "")
 FAILED = []
+PC, POINTS = ("win", "win11"), ("points", "points11")
 def sh(cmd, timeout=120):
     r = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=isinstance(cmd, str))
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()

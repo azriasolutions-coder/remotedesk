@@ -1,5 +1,5 @@
 # TEST ONLY. A window on the controlled computer that records what really arrives: clicks, text, clipboard.
-import json, os, subprocess, sys, time, tkinter as tk
+import glob, json, os, random, subprocess, sys, time, tkinter as tk
 F = open("out/target.jsonl", "a", encoding="utf8", buffering=1)
 def log(kind, v): F.write(json.dumps({"t": round(time.time(), 1), "kind": kind, "v": v}, ensure_ascii=False) + "\n")
 r = tk.Tk(); r.title("rd-target"); r.attributes("-fullscreen", True); r.attributes("-topmost", True)
@@ -15,6 +15,29 @@ def english(e): U.ActivateKeyboardLayout(U.LoadKeyboardLayoutW("00000409", 1), 0
 def uac(e):
     # a program that asks for administrator rights, started by a normal administrator user, as on a home computer
     import subprocess; log("uac", "asked"); subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "C:/Users/Public/uac1.ps1"], creationflags=0x08000000)
+# for the list of the security review (points): marks in time, a moving picture, a copied file, a screen saver that asks for the sign-in
+for k_, v_ in (("F4", "cut"), ("F3", "short cut"), ("F2", "short cut over"), ("F11", "ordinary end")): r.bind_all("<%s>" % k_, lambda e, v_=v_: log("mark", v_))
+m = tk.Label(r, font=("Arial", 30))
+def move():
+    if time.time() > last.get("moving", 0): m.place_forget(); return
+    m.config(bg="#%06x" % random.randrange(1 << 24), text="%08d" % random.randrange(10 ** 8)); r.after(60, move)
+def moving(e): last["moving"] = time.time() + 60; m.place(relx=.3, rely=.02, relwidth=.2, relheight=.4); log("moving", "on"); move()
+def copy_file(e):
+    p = glob.glob(os.path.expanduser("~/rd-clip-*.bin"))[0]; last["files"] = time.time() + 150
+    subprocess.Popen(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Path '%s'" % p], creationflags=0x08000000); log("file copied", os.path.basename(p))
+def saver(e):
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as k:
+        for n_, v in (("ScreenSaveActive", "1"), ("ScreenSaverIsSecure", "1"), ("ScreenSaveTimeOut", "600"), ("SCRNSAVE.EXE", r"C:\Windows\System32\scrnsave.scr")): winreg.SetValueEx(k, n_, 0, winreg.REG_SZ, v)
+    done = [U.SystemParametersInfoW(a, v, None, 3) for a, v in ((0x77, 1), (0x0F, 600), (0x11, 1))]; log("saver", "set %s" % done)
+    r.after(25000, lambda: (U.PostMessageW(U.GetAncestor(r.winfo_id(), 2), 0x112, 0xF140, 0), log("saver", "asked to start")))
+r.bind_all("<F5>", moving); r.bind_all("<F6>", copy_file); r.bind_all("<F1>", saver)
+def session():
+    # what Windows itself says: is this session locked (the same question our program asks), and does a screen saver run
+    W = ctypes.WinDLL("wtsapi32"); p, n_, b_ = ctypes.c_void_p(), wintypes.DWORD(), wintypes.BOOL()
+    ok = W.WTSQuerySessionInformationW(None, 0xFFFFFFFF, 25, ctypes.byref(p), ctypes.byref(n_)); flags = ctypes.c_int.from_address(p.value + 16).value if ok else None
+    if ok: W.WTSFreeMemory(p)
+    U.SystemParametersInfoW(0x72, 0, ctypes.byref(b_), 0); return {"locked": {0: True, 1: False}.get(flags), "saver": bool(b_.value)}
 r.bind_all("<F9>", uac); r.bind_all("<F8>", hebrew); r.bind_all("<F7>", english)
 WIN11 = sys.getwindowsversion().build >= 22000
 last = {"text": "", "clip": "", "desk": "", "ptr": None, "own": None, "since": 0, "title": None, "held": [], "over": 0}
@@ -23,6 +46,7 @@ from ctypes import wintypes
 U = ctypes.WinDLL("user32", use_last_error=True); U.OpenInputDesktop.restype = wintypes.HANDLE
 U.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p]; U.CloseDesktop.argtypes = [wintypes.HANDLE]
 U.GetForegroundWindow.restype = U.GetAncestor.restype = wintypes.HWND; U.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]; U.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+U.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]; U.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
 def input_desktop():
     # "Default" = the normal desktop. The secure desktop (Ctrl+Alt+Del, lock screen, UAC) is "Winlogon" or refused.
     h = U.OpenInputDesktop(0, False, 1)
@@ -48,13 +72,18 @@ def poll():
     held = [n for n, v in (("Shift", 0x10), ("Ctrl", 0x11), ("Alt", 0x12), ("Win", 0x5B)) if U.GetAsyncKeyState(v) & 0x8000]
     if held != last["held"]: last["held"] = held; log("held", held)
     if not own and os.environ.get("WHO") == "android" and time.time() - last["since"] > 6: last["since"] = time.time(); r.lift(); x.focus_force(); log("front", "taken back")
+    if (os.environ.get("WHO") or "").startswith("points"):
+        f = sorted(os.path.basename(q) for q in glob.glob(os.path.expanduser("~/rd-keep*")) + glob.glob(os.path.expanduser("~/rd-aft*")))
+        if f != last.get("home"): last["home"] = f; log("home", f)
+        w = session()
+        if w != last.get("session"): last["session"] = w; log("session", w)
     k = input_desktop()
     if k != last["desk"]: last["desk"] = k; last["left"] = now_; log("desktop", k)
     # while the normal desktop is away for longer, something is copied here again and again, as another program or Windows itself would
-    if k != "Default" and now_ - last.get("left", now_) > 10 and now_ - last.get("copied", 0) > 5:
+    if k != "Default" and now_ - last.get("left", now_) > 10 and now_ - last.get("copied", 0) > 5 and now_ > last.get("files", 0):
         last["copied"] = now_
         if "LogonUI" not in subprocess.run(["tasklist", "/FI", "IMAGENAME eq LogonUI.exe"], capture_output=True, text=True, creationflags=0x08000000).stdout: r.after(500, poll); return  # an administrator prompt, not a locked screen
         try: r.clipboard_clear(); r.clipboard_append("copied behind the lock %d" % now_); r.update(); log("copied", "copied behind the lock %d" % now_)
         except Exception as e: log("copied", "failed: %s" % e)
     r.after(500, poll)
-log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); poll(); r.mainloop()
+log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); log("administrator", bool(ctypes.windll.shell32.IsUserAnAdmin())); poll(); r.mainloop()

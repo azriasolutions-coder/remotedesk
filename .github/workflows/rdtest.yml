@@ -8,7 +8,7 @@ permissions:
   actions: read
 env:
   # branch build-9. The job "build" waits for its Windows file and hands on the run and the SHA-256: the tests stop if another file arrives
-  SOURCE: "a551f4fb4643fa7e065ab96d783c65f1e797b487"
+  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a"
   FINAL: "1"
   APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
@@ -44,7 +44,7 @@ jobs:
   host:
     needs: build
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
-    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[core]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[phone]') && contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\"]' || '[\"android\"]') }}" } }
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[core]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[phone]') && contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\",\"android\"]' || contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\"]' || '[\"android\"]') }}" } }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 100
     env: { HOLD_MIN: "60", WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.build.outputs.run }}", FILE: "${{ needs.build.outputs.file }}" }
@@ -59,9 +59,9 @@ jobs:
         with: { name: "creds-${{ matrix.who }}", path: creds, retention-days: 1 }
       - if: ${{ !startsWith(matrix.who, 'restart') }}
         run: python .github/rdtest/host.py serve ${{ matrix.who }}
-      - if: ${{ !startsWith(matrix.who, 'restart') }}
+      - if: ${{ !startsWith(matrix.who, 'restart') && !startsWith(matrix.who, 'points') }}
         run: python .github/rdtest/host.py direct
-      - if: ${{ always() && !startsWith(matrix.who, 'restart') }}
+      - if: ${{ always() && !startsWith(matrix.who, 'restart') && !startsWith(matrix.who, 'points') }}
         run: python .github/rdtest/host.py uninstall
       - if: always()
         run: cat out/results.txt
@@ -76,7 +76,7 @@ jobs:
   win:
     needs: build
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[pc]')
-    strategy: { fail-fast: false, matrix: { who: [win, win11] } }
+    strategy: { fail-fast: false, matrix: { who: [win, win11, points, points11] } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.build.outputs.run }}", FILE: "${{ needs.build.outputs.file }}" }
     runs-on: windows-2022
     timeout-minutes: 100
@@ -91,6 +91,8 @@ jobs:
       - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',3300) else 1)"
       - if: startsWith(matrix.who, 'win')
         run: python .github/rdtest/win.py
+      - if: startsWith(matrix.who, 'points')
+        run: python .github/rdtest/win.py points
       - if: startsWith(matrix.who, 'restart')
         run: python .github/rdtest/win.py restart_a
       - if: startsWith(matrix.who, 'restart')
