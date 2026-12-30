@@ -590,9 +590,7 @@ impl Connection<'_> {
             controlled_context,
             is_kcp,
         } = meta;
-        // Android is not supported yet, so we always set control_permissions to None.
-        #[cfg(target_os = "android")]
-        let control_permissions = None;
+        let control_permissions = Self::permissions_from_request(control_permissions);
         let _raii_id = raii::ConnectionID::new(id);
         let _raii_control_permissions_id =
             raii::ControlPermissionsID::new(id, &control_permissions);
@@ -2852,6 +2850,15 @@ impl Connection<'_> {
             enable_prefix_option,
             &Config::get_option(enable_prefix_option),
         )
+    }
+
+    /// RemoteDesk: a connection request can carry permissions of its own, and they would win over the
+    /// switches of this computer. They come from the server, or from whoever sent the request, so they
+    /// are not used on any system: only this computer's own settings decide. Upstream does this on Android.
+    fn permissions_from_request(
+        _requested: Option<ControlPermissions>,
+    ) -> Option<ControlPermissions> {
+        None
     }
 
     fn permission(
@@ -8202,6 +8209,30 @@ mod test {
         for (conn_type, messages) in cases {
             assert_scopes(conn_type, messages);
         }
+    }
+
+    #[test]
+    fn remotedesk_a_connection_request_cannot_open_what_is_switched_off() {
+        use hbb_common::{protobuf::Enum, rendezvous_proto::control_permissions::Permission};
+        let allow = |permission: Permission| {
+            let mut request = ControlPermissions::new();
+            request.permissions = 2 << (permission.value() * 2);
+            Some(request)
+        };
+        for (option, permission) in [
+            (keys::OPTION_ENABLE_TERMINAL, Permission::terminal),
+            (keys::OPTION_ENABLE_TUNNEL, Permission::tunnel),
+            (keys::OPTION_ENABLE_CAMERA, Permission::camera),
+        ] {
+            // The request really asks for it: taken as it is, it would open the way in.
+            assert!(Connection::permission(option, &allow(permission)));
+            let used = Connection::permissions_from_request(allow(permission));
+            assert!(!Connection::permission(option, &used), "{option} was opened by the request");
+        }
+        // Changing this computer's settings from the other side is kept in a list of open connections.
+        let used = Connection::permissions_from_request(allow(Permission::remote_modify));
+        let _id = super::raii::ControlPermissionsID::new(-1, &used);
+        assert_eq!(get_control_permission_state(Permission::remote_modify, false), None);
     }
 
     #[test]

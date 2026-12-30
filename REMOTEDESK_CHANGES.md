@@ -84,5 +84,6 @@ Windows installer, second round (2026-12-29)
 
 Windows installer, third round (2026-12-29)
 - Off by default on the controlled computer: remote terminal, TCP tunneling, camera, remote configuration modification, LAN discovery (`remotedesk_default_settings` in `libs/hbb_common/src/config.rs`). Each can be turned on in Settings. "Full access" turns the first four on, as upstream.
+- Permissions carried by a connection request are not used on any system (`permissions_from_request` in `src/server/connection.rs`). Upstream uses them, except on Android, and they win over the switches of the controlled computer.
 
 <!-- AZR-CANARY-remotedesk-79fab2329782 -->
