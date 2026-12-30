@@ -8605,9 +8605,16 @@ mod test {
 
     // The person at the computer accepts a connection for files. What does the other side get?
     async fn answer_to_a_file_connection(screen_open: Option<bool>) -> Result<(), String> {
+        answer_to_a_connection(screen_open, Box::new(file_session)).await
+    }
+
+    async fn answer_to_a_connection(
+        screen_open: Option<bool>,
+        prepare: Prepare,
+    ) -> Result<(), String> {
         let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         SCREEN_OPEN.with(|x| x.set(screen_open));
-        let (session, mut controller, held) = start_session(Box::new(file_session)).await;
+        let (session, mut controller, held) = start_session(prepare).await;
         held.from_cm.send(ipc::Data::Authorize).ok();
         let answer = loop {
             let mut message = next_message(&mut controller).await;
@@ -8639,6 +8646,47 @@ mod test {
     #[tokio::test]
     async fn remotedesk_files_control_connection_with_an_open_screen() {
         assert_eq!(answer_to_a_file_connection(Some(true)).await, Ok(()));
+    }
+
+    // A terminal reaches every file (RD-14), so it needs an open screen too, unless it signed in to
+    // Windows itself. The user of the terminal is given here, so that nothing before the rule can
+    // refuse it: a computer for tests has nobody at a desktop.
+    async fn answer_to_a_terminal(
+        screen_open: Option<bool>,
+        windows_user: &'static str,
+    ) -> Result<(), String> {
+        let prepare: Prepare = Box::new(move |conn| {
+            conn.terminal = true;
+            conn.terminal_user_token = Some(TerminalUserToken::SelfUser);
+            conn.lr.os_login = Some(OSLogin {
+                username: windows_user.to_owned(),
+                ..Default::default()
+            })
+            .into();
+        });
+        answer_to_a_connection(screen_open, prepare).await
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_not_while_the_screen_is_locked() {
+        const TEXT: &str = "The computer is locked. Unlock its screen first, or open the terminal \
+            as administrator, with a user and password of Windows.";
+        for screen_open in [Some(false), None] {
+            for no_user in ["", "  "] {
+                let answer = answer_to_a_terminal(screen_open, no_user).await;
+                assert_eq!(answer, Err(TEXT.to_owned()), "{screen_open:?} {no_user:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_with_an_open_screen() {
+        assert_eq!(answer_to_a_terminal(Some(true), "").await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_with_a_user_of_windows_behind_the_lock() {
+        assert_eq!(answer_to_a_terminal(Some(false), "somebody").await, Ok(()));
     }
 
     struct Asked {
