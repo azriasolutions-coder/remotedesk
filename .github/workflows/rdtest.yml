@@ -16,21 +16,24 @@ env:
   PYTHONUTF8: "1"
 jobs:
   build:
-    # the file itself is built by its own run on branch build-9, which is started by hand right after this push
+    # the file itself is built by its own run on branch build-9. It is started by hand once the compile step and the unit tests in next.yml are green
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
     defaults: { run: { shell: bash } }
     steps:
       - id: w
         run: |
-          for i in $(seq 110); do
-            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/remotedesk-windows.yml/runs?head_sha=$SOURCE&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"'); echo "$(date -u +%T) $r"
+          for i in $(seq 140); do
+            u=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/next.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
+            g=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$u/jobs" --jq '[.jobs[] | select(.name == "connection") | .steps[]? | select(.name | startswith("gate")) | .conclusion // "waiting"] | join(" ")')
+            case "$g" in *failure*|*cancelled*|*skipped*) echo "the new code does not compile or fails its unit tests: $g"; exit 1;; esac
+            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/remotedesk-windows.yml/runs?head_sha=$SOURCE&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"'); echo "$(date -u +%T) gate: $g, build: $r"
             case "$r" in
               *" completed success") break;;
               *" completed "*) echo "the build failed"; exit 1;;
-              null*) if [ $i -gt 15 ]; then echo "the build was not started"; exit 1; fi;;
+              null*) if [ $i -gt 60 ]; then echo "the build was not started"; exit 1; fi;;
             esac
             sleep 60
           done
