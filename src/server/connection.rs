@@ -2022,6 +2022,14 @@ impl Connection<'_> {
                 .await;
             return false;
         }
+        // One that signed in to Windows itself was checked above and needs no open screen.
+        let signed_in = !self.lr.os_login.username.trim().is_empty();
+        if self.terminal && !signed_in && Self::is_behind_lock() {
+            log::warn!("Connection for a terminal refused: this computer is locked");
+            self.send_login_error_before_close(crate::common::TERMINAL_BEHIND_LOCK)
+                .await;
+            return false;
+        }
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;

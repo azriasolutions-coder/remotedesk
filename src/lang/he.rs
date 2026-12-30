@@ -843,5 +843,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("install-changes-tip", "ההתקנה מוסיפה שירות של Windows שעולה עם המחשב, סמל ליד השעון וכלל בחומת האש של Windows, כדי שאפשר יהיה להתחבר למחשב גם כשאף אחד לא יושב לידו. לא נקבעת סיסמה קבועה, אתם בוחרים אותה אחר כך בהגדרות, תחת אבטחה. להסרה: הגדרות Windows, אפליקציות. שם תישאלו אם למחוק גם את ההגדרות."),
         ("uninstall-data-question", "למחוק מהמחשב הזה גם את המזהה, הסיסמה הקבועה וההגדרות של RemoteDesk?\n\nכן: הם יימחקו מהמחשב.\nלא: הם יישארו, וכך התקנה הבאה תשתמש באותו מזהה ובאותה סיסמה.\nביטול: התוכנה לא תוסר."),
         ("The computer is locked. Unlock its screen first, then transfer files.", "המחשב נעול. פותחים אותו במסך ואז מעבירים קבצים."),
+        ("The computer is locked. Unlock its screen first, or open the terminal as administrator, with a user and password of Windows.", "המחשב נעול. פותחים אותו במסך, או בוחרים מסוף (הרץ כמנהל) ונכנסים עם משתמש וסיסמה של Windows."),
     ].iter().cloned().collect();
 }

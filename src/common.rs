@@ -241,6 +241,10 @@ pub fn is_server() -> bool {
 pub const FILES_BEHIND_LOCK: &str =
     "The computer is locked. Unlock its screen first, then transfer files.";
 
+/// The same for a terminal, which reaches every file.
+pub const TERMINAL_BEHIND_LOCK: &str =
+    "The computer is locked. Unlock its screen first, or open the terminal as administrator, with a user and password of Windows.";
+
 #[inline]
 pub fn need_fs_cm_send_files() -> bool {
     #[cfg(windows)]
