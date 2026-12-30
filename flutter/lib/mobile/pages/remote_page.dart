@@ -93,6 +93,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   bool _showBar = !isWebDesktop;
   bool _showGestureHelp = false;
   String _value = '';
+  Future<void> _typing = Future.value();
   Orientation? _currentOrientation;
   final _uniqueKey = UniqueKey();
   Timer? _iosKeyboardWorkaroundTimer;
@@ -381,14 +382,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       // clipboard
       oldValue = '';
     }
-    // This length-only diff assumes the IME appends at the end. If an IME
-    // leaves the caret inside paired punctuation, later insertions can replay
-    // the closing symbol: "()" -> "(a)" sends ")" instead of "a". This is a
-    // client text-diff issue, independent of the host keyboard layout.
     final edit =
         softKeyboardEdit(oldValue, newValue, filler: initText.length);
     for (var i = 0; i < edit.backspaces; ++i) {
-      inputModel.inputKey('VK_BACK');
+      _type(() => inputModel.inputKey('VK_BACK'));
     }
     final content = edit.text;
     if (content.isNotEmpty) {
@@ -405,15 +402,28 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                 content == '（）' ||
                 content == '【】')) {
           // can not only input content[0], because when input ], [ are also auo insert, which cause ] never be input
-          bind.sessionInputString(sessionId: sessionId, value: content);
+          _type(() =>
+              bind.sessionInputString(sessionId: sessionId, value: content));
           _openKeyboardUnlocked();
           return;
         }
-        bind.sessionInputString(sessionId: sessionId, value: content);
+        _type(() =>
+            bind.sessionInputString(sessionId: sessionId, value: content));
       } else {
         inputChar(content);
       }
     }
+    if (edit.restart) {
+      _openKeyboardUnlocked();
+    }
+  }
+
+  // Every call runs in the background on its own. A backspace or a letter that
+  // overtakes another one changes the text, so each waits for the one before.
+  void _type(Future<void> Function() send) {
+    _typing = _typing.then((_) => send()).catchError((Object e) {
+      debugPrint('Failed to send typed text: $e');
+    });
   }
 
   // handle mobile virtual keyboard
@@ -437,7 +447,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     } else if (char == ' ') {
       char = 'VK_SPACE';
     }
-    inputModel.inputKey(char);
+    _type(() => inputModel.inputKey(char));
   }
 
   void openKeyboard() {
