@@ -1292,6 +1292,12 @@ pub fn is_logon_screen() -> bool {
         || is_session_locked_flag(session_id) == Some(true)
 }
 
+// `None` = it cannot be told. A computer where nobody is signed in is not open either.
+pub fn is_screen_open() -> Option<bool> {
+    let session_id = get_current_process_session_id()?;
+    Some(!is_session_prelogin(session_id)? && !is_session_locked_flag(session_id)?)
+}
+
 fn is_session_prelogin(session_id: u32) -> Option<bool> {
     extern "C" {
         fn get_session_user_info(path: *mut u16, n: u32, session_id: u32) -> u32;

@@ -231,6 +231,45 @@ pub fn is_file_data_request(msg: &Cliprdr) -> bool {
     )
 }
 
+/// Files that were copied on this computer and are pasted on the other side. While the screen is
+/// locked no paste begins, but one that runs may finish: it keeps asking for the next part.
+/// `running` is when it last did.
+pub fn may_paste(
+    running: &mut Option<std::time::Instant>,
+    msg: &Cliprdr,
+    is_behind_lock: impl Fn() -> bool,
+) -> bool {
+    const PAUSE: std::time::Duration = std::time::Duration::from_secs(20);
+    if !is_file_data_request(msg) {
+        return true;
+    }
+    let next_part = matches!(msg.union, Some(cliprdr::Union::FileContentsRequest(_)));
+    let may = !is_behind_lock() || next_part && running.map_or(false, |t| t.elapsed() < PAUSE);
+    *running = may.then(std::time::Instant::now);
+    may
+}
+
+/// The answer that ends a paste on the other side, so that it does not wait.
+pub fn paste_refused(msg: &Cliprdr) -> Option<Message> {
+    const FAILED: i32 = 2;
+    match &msg.union {
+        Some(cliprdr::Union::FormatDataRequest(_)) => {
+            Some(clip_2_msg(ClipboardFile::FormatDataResponse {
+                msg_flags: FAILED,
+                format_data: vec![],
+            }))
+        }
+        Some(cliprdr::Union::FileContentsRequest(request)) => {
+            Some(clip_2_msg(ClipboardFile::FileContentsResponse {
+                msg_flags: FAILED,
+                stream_id: request.stream_id,
+                requested_data: vec![],
+            }))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(feature = "unix-file-copy-paste")]
 pub mod unix_file_clip {
     use super::*;
@@ -451,6 +490,46 @@ pub mod unix_file_clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(clip: ClipboardFile) -> Cliprdr {
+        let mut message = clip_2_msg(clip);
+        message.take_cliprdr()
+    }
+
+    #[test]
+    fn remotedesk_paste_begins_only_with_an_open_screen_and_a_running_one_may_finish() {
+        use std::time::{Duration, Instant};
+        let list = request(ClipboardFile::FormatDataRequest {
+            requested_format_id: 1,
+        });
+        let mut part = Cliprdr::new();
+        part.mut_file_contents_request().stream_id = 7;
+        let (open, locked) = (|| false, || true);
+
+        let mut running = None;
+        assert!(!may_paste(&mut running, &list, locked), "a paste began behind the lock");
+        assert!(!may_paste(&mut running, &part, locked), "a part without a paste");
+        assert!(may_paste(&mut running, &list, open));
+        assert!(may_paste(&mut running, &part, locked), "a running paste was cut");
+        assert!(may_paste(&mut running, &part, locked));
+        assert!(!may_paste(&mut running, &list, locked), "the next paste began behind the lock");
+        assert!(!may_paste(&mut running, &part, locked));
+
+        // An old paste is not a running one.
+        let mut old = Instant::now().checked_sub(Duration::from_secs(21));
+        assert!(old.is_some());
+        assert!(!may_paste(&mut old, &part, locked));
+
+        // What the other side sends to this computer is not a request for its files.
+        let ready = request(ClipboardFile::MonitorReady);
+        assert!(may_paste(&mut running, &ready, locked));
+        assert!(paste_refused(&ready).is_none());
+        let answer = paste_refused(&part).unwrap();
+        assert_eq!(answer.cliprdr().file_contents_response().stream_id, 7);
+        assert_eq!(answer.cliprdr().file_contents_response().msg_flags, 2);
+        let answer = paste_refused(&list).unwrap();
+        assert_eq!(answer.cliprdr().format_data_response().msg_flags, 2);
+    }
 
     fn is_request(clip: ClipboardFile) -> bool {
         match clip_2_msg(clip).union {

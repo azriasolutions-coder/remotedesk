@@ -236,6 +236,11 @@ pub fn is_server() -> bool {
     *IS_SERVER
 }
 
+/// What the other side reads when it asks for files of a computer whose screen is locked. The text
+/// is also the key of its translations.
+pub const FILES_BEHIND_LOCK: &str =
+    "The computer is locked. Unlock its screen first, then transfer files.";
+
 #[inline]
 pub fn need_fs_cm_send_files() -> bool {
     #[cfg(windows)]

@@ -497,6 +497,10 @@ pub struct Connection<'a> {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     terminal_user_token: Option<TerminalUserToken>,
     terminal_generic_service: Option<Box<GenericService>>,
+    // When the other side last fetched a part of files that were copied on this computer.
+    pasting_since: Option<std::time::Instant>,
+    // When it was last told that the screen is locked.
+    told_locked: Option<Instant>,
 }
 
 impl ConnInner {
@@ -717,6 +721,8 @@ impl Connection<'_> {
             terminal_generic_service: None,
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
+            pasting_since: None,
+            told_locked: None,
         };
         #[cfg(test)]
         test::prepare_if_asked(&mut conn);
@@ -1164,6 +1170,14 @@ impl Connection<'_> {
                     let latency = instant.elapsed().as_millis() as i64;
                     #[allow(unused_mut)]
                     let mut msg = value;
+
+                    if matches!(
+                        &msg.union,
+                        Some(message::Union::Clipboard(_) | message::Union::MultiClipboards(_))
+                    ) && Self::is_behind_lock()
+                    {
+                        continue;
+                    }
 
                     if latency > 1000 {
                         match &msg.union {
@@ -2001,6 +2015,13 @@ impl Connection<'_> {
         if !self.check_trusted_device().await {
             return false;
         }
+        // Here and not with the login request: only who proved the password may learn it.
+        if self.file_transfer.is_some() && Self::is_behind_lock() {
+            log::warn!("Connection for files refused: this computer is locked");
+            self.send_login_error_before_close(crate::common::FILES_BEHIND_LOCK)
+                .await;
+            return false;
+        }
         self.lr.trusted_device_v2_token.clear();
         self.authorized = true;
         self.unauthorized_id = None;
@@ -2540,6 +2561,38 @@ impl Connection<'_> {
     }
 
     #[inline]
+    /// Files and copied text leave this computer only while its screen is open (RD-13): the
+    /// password of a connection must not open what the Windows password still keeps closed.
+    /// A state that cannot be read counts as locked.
+    fn is_behind_lock() -> bool {
+        #[cfg(test)]
+        let screen_open = test::screen_open();
+        #[cfg(all(windows, not(test)))]
+        let screen_open = crate::platform::is_screen_open();
+        // Only the program for Windows is given out for computers that are reached from outside.
+        #[cfg(all(not(windows), not(test)))]
+        let screen_open = Some(true);
+        screen_open != Some(true)
+    }
+
+    /// Says it in a window of the other side, once for a series of requests.
+    async fn tell_it_is_locked(&mut self) {
+        const PAUSE: Duration = Duration::from_secs(3);
+        if self.told_locked.map_or(false, |t| t.elapsed() < PAUSE) {
+            return;
+        }
+        self.told_locked = Some(Instant::now());
+        log::warn!("Request for files refused: this computer is locked");
+        let mut msg_out = Message::new();
+        msg_out.set_message_box(MessageBox {
+            msgtype: "custom-nook-nocancel-hasclose".to_owned(),
+            title: "Transfer file".to_owned(),
+            text: crate::common::FILES_BEHIND_LOCK.to_owned(),
+            ..Default::default()
+        });
+        self.send(msg_out).await;
+    }
+
     fn send_fs(&mut self, data: ipc::FS) {
         self.send_to_cm(ipc::Data::FS(data));
     }
@@ -3614,6 +3667,11 @@ impl Connection<'_> {
                                 .collect::<Vec<(String, i64)>>(),
                             json!({}),
                         );
+                    } else if !may_paste(&mut self.pasting_since, &clip, Self::is_behind_lock) {
+                        if let Some(answer) = paste_refused(&clip) {
+                            self.send(answer).await;
+                        }
+                        self.tell_it_is_locked().await;
                     } else if is_file_data_request(&clip)
                         && crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER) == "Y"
                     {
@@ -3688,6 +3746,16 @@ impl Connection<'_> {
                             if JobType::from_proto(s.file_type) == JobType::Printer {
                                 handle_fa = true;
                             }
+                        }
+                    }
+                    if self.file_transfer.is_some() && Self::is_behind_lock() {
+                        if let Some(id) = fa.union.as_ref().and_then(new_file_request) {
+                            if id >= 0 {
+                                let text = crate::common::FILES_BEHIND_LOCK;
+                                self.send(fs::new_error(id, text, -1)).await;
+                            }
+                            self.tell_it_is_locked().await;
+                            return true;
                         }
                     }
                     if handle_fa {
@@ -4220,7 +4288,11 @@ impl Connection<'_> {
                             }
                             if self.file_transfer.is_some() {
                                 if let Some((dir, show_hidden)) = self.delayed_read_dir.take() {
-                                    self.read_dir(&dir, show_hidden);
+                                    if Self::is_behind_lock() {
+                                        self.tell_it_is_locked().await;
+                                    } else {
+                                        self.read_dir(&dir, show_hidden);
+                                    }
                                 }
                             } else if self.view_camera {
                                 self.try_sub_camera_displays();
@@ -6801,6 +6873,24 @@ fn try_activate_screen() {
     });
 }
 
+/// The number of a request that starts something new with files, -1 when it carries none.
+/// `None` = it belongs to a copy that already runs, which may finish or be stopped.
+fn new_file_request(action: &file_action::Union) -> Option<i32> {
+    match action {
+        file_action::Union::SendConfirm(_) | file_action::Union::Cancel(_) => None,
+        file_action::Union::ReadDir(_) => Some(0),
+        file_action::Union::AllFiles(f) => Some(f.id),
+        file_action::Union::Send(s) => Some(s.id),
+        file_action::Union::Receive(r) => Some(r.id),
+        file_action::Union::RemoveDir(d) => Some(d.id),
+        file_action::Union::RemoveFile(f) => Some(f.id),
+        file_action::Union::Create(c) => Some(c.id),
+        file_action::Union::Rename(r) => Some(r.id),
+        // Also whatever a later version adds.
+        _ => Some(-1),
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AlarmAuditType {
     IpWhitelist = 0,
@@ -8327,6 +8417,10 @@ mod test {
             to_cm: window.rx_to_cm,
         };
         HELD.with(|x| *x.borrow_mut() = Some(held));
+    }
+
+    pub(super) fn screen_open() -> Option<bool> {
+        SCREEN_OPEN.with(|x| x.get())
     }
 
     fn let_in(conn: &mut Connection<'_>) {
