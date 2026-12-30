@@ -79,6 +79,13 @@ def key(c): return (54 + 108 * "qwertyuiop".index(c), 1717) if c in "qwertyuiop"
 t = time.time(); touch([x for c in "typefastorder" for x in down(*key(c)) + ["sleep 0.04"] + UP() + ["sleep 0.06"]]); print("13 letters in %.1f seconds" % (time.time() - t - 1.5)); time.sleep(2); shot("typed-quick")
 # and what no hand can do: eight letters at once, sent by a program
 adb("shell", "input", "text", "phone123"); time.sleep(3); shot("typed")
+# a word swiped with the finger over the phone's own keyboard. What that keyboard makes of it is its choice, so this one is information
+def glide(w):
+    q = [key(c) for c in w]; c = down(*q[0])
+    for (x1, y1), (x2, y2) in zip(q, q[1:]):
+        for k in range(1, 9): c += at(x1 + (x2 - x1) * k // 8, y1 + (y2 - y1) * k // 8) + [ev(0, 0, 0)]
+    touch(c + UP())
+adb("shell", "input", "keyevent", "66"); time.sleep(2); glide("hello"); time.sleep(3); shot("swiped"); adb("shell", "input", "keyevent", "66"); time.sleep(2)
 adb("shell", "am", "force-stop", P); time.sleep(3)
 # 3. files: phone to computer and back
 import hashlib
@@ -110,4 +117,18 @@ SHALOM = ((58, 1878), (807, 1878), (700, 1720), (913, 1722))
 for x, y in SHALOM: tap(x, y)
 time.sleep(3); shot("he-typed")
 t = time.time(); adb("shell", "; ".join("input tap %d %d" % p for p in SHALOM)); print("4 Hebrew letters in %.1f seconds" % (time.time() - t)); time.sleep(3); shot("he-typed-again")
+# 5. whole words. A swiped word or a chosen suggestion is handed to the app in one piece, sometimes in place of letters that were typed before.
+# The test keyboard does exactly these two calls (word-keyboard/Words.java), so what was handed over is known to the letter
+import base64
+print(adb("install", "-g", "words/words.apk")); adb("shell", "am", "force-stop", P); print(adb("shell", "ime enable test.wordkeyboard/.Words; ime set test.wordkeyboard/.Words")); time.sleep(3); adb("logcat", "-c")
+link(); time.sleep(30); tap(*BAR["keyboard"]); time.sleep(6); sel("words-keyboard"); sent = 0
+def line(*steps):
+    global sent
+    for how, text in steps + (("commit", "\n"),): adb("shell", "am broadcast -a test.wordkeyboard.TYPE --es how %s --es text %s" % (how, base64.b64encode(text.encode()).decode())); sent += 1; time.sleep(1)
+line()
+line(("commit", "keyboard")); line(("commit", "מקלדת")); line(("commit", "שלום"), ("commit", " עולם"))
+line(("compose", "tha"), ("commit", "thanks ")); line(("compose", "תוד"), ("commit", "תודה "))
+line(("compose", "helo"), ("commit", "hello ")); line(("compose", "שלמו"), ("commit", "שלום"))
+time.sleep(3); shot("words-typed"); l = [x.split("wordkeyboard", 1)[-1] for x in adb("logcat", "-d", "-s", "wordkeyboard").splitlines() if "[" in x]
+result("control: the app took every word from the test keyboard", len([x for x in l if x.endswith("true")]) == sent, "%d handed over, %d taken" % (sent, len([x for x in l if x.endswith("true")])))
 print("failed checks:", FAILED)

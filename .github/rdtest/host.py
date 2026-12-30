@@ -62,6 +62,7 @@ def calm():
     for _ in range(6):
         if window_at()[0] not in ("Start", "Search"): break
         keyboard.send_keys("{ESC}"); time.sleep(3)
+    else: print("Esc did not close it:", [sh("taskkill /F /IM " + n)[1] for n in ("SearchHost.exe", "StartMenuExperienceHost.exe")]); time.sleep(8)
     os.makedirs("out/screens", exist_ok=True); ImageGrab.grab().save("out/screens/desktop-before.png")
     result("test computer: no window of Windows 11 itself lies over the screen", window_at()[0] not in ("Start", "Search"), "in front before: %r, now: %s, %ds" % (was, window_at(), time.time() - t))
 def gui_install(he=True):
@@ -89,7 +90,9 @@ def gui_install(he=True):
     if btn:
         try: win.set_focus(); time.sleep(2)
         except Exception as e: print("focus", e)
-        x, y = (btn.left + btn.right) // 2, (btn.top + btn.bottom) // 2; top = window_at(x, y); result("the install button is not covered by another window", top[1].startswith("FLUTTER"), top); mouse.click(coords=(x, y))
+        x, y = (btn.left + btn.right) // 2, (btn.top + btn.bottom) // 2
+        if not window_at(x, y)[1].startswith("FLUTTER"): r = win.rectangle(); mouse.click(coords=(r.left + 50, r.top + 12)); time.sleep(3)  # what a person does: a click on our window closes the open Start menu
+        top = window_at(x, y); result("the install button is not covered by another window", top[1].startswith("FLUTTER"), top); mouse.click(coords=(x, y))
     time.sleep(6); ImageGrab.grab().save("out/screens/install-running.png")
 def install():
     os.makedirs("out", exist_ok=True); a = snap(); json.dump(a, open("before.json", "w"))
@@ -168,7 +171,7 @@ def serve(who):
         if n % 7 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
     ev = [json.loads(l) for l in open("out/target.jsonl", encoding="utf8")] if os.path.exists("out/target.jsonl") else []
-    desk = [e["v"] for e in ev if e["kind"] == "desktop"]; txt = [e["v"] for e in ev if e["kind"] == "text"]
+    desk = [e["v"] for e in ev if e["kind"] == "desktop"]; osw = json.load(open("creds.json"))["os"]; txt = [e["v"].replace(osw, "<password>") for e in ev if e["kind"] == "text"]
     pc = bool({"win", "win11"} & set(who)); nc = len([e for e in ev if e["kind"] == "click"])
     result("clicks that arrived", None if "limit" in who else nc >= (4 if pc else 1), "%d%s" % (nc, " of 4 sent" if pc else ""))
     if pc:
@@ -179,12 +182,16 @@ def serve(who):
     result("text that arrived", None, txt[-1] if txt else "")
     if "android" in who:
         s = txt[-1] if txt else ""; result("English typed on the phone at the speed of a quick typist arrived in order", "hitypefastorder" in s, s); result("letters fired by a program in one burst, without any gap (information)", None, "in order: %s" % ("phone123" in s)); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s); result("Hebrew word typed again without pauses, letters in order", s.count("שלום") >= 2, s)
+        L = [l.strip() for l in s.split("\n")]; result("whole English words from the phone keyboard (swiped, and a suggestion that completes) arrived whole", "keyboard" in L and "thanks" in L, L)
+        result("whole Hebrew words from the phone keyboard (swiped, two in a row, and a suggestion that completes) arrived whole", all(w in L for w in ("מקלדת", "שלום עולם", "תודה")), L)
+        result("a suggestion that replaces letters already typed arrived as chosen, English and Hebrew", "hello" in L[-6:] and "שלום" in L, L[-4:])
+        result("a word swiped by finger on the phone's own keyboard (information)", None, L[1:2])
         result("which window was in front", None, [e["v"] for e in ev if e["kind"] == "front"][:12])
     if pc:
-        P = "C:/Users/Public/uac-"; read = lambda n: open(P + n + ".txt", "rb").read().decode("utf-16" if open(P + n + ".txt", "rb").read(2) == b"\xff\xfe" else "utf8", "replace").strip()[:200] if os.path.exists(P + n + ".txt") else None
+        P = "C:/Users/Public/uac-"; read = lambda n: open(P + n + ".txt", "rb").read().decode("utf-16" if open(P + n + ".txt", "rb").read(2) == b"\xff\xfe" else "utf8", "replace").strip() if os.path.exists(P + n + ".txt") else None
         t0 = next((e["t"] for e in ev if e["kind"] == "uac"), None); asked = bool(t0) and any(e["kind"] == "desktop" and e["v"] != "Default" and 0 <= e["t"] - t0 < 100 for e in ev)
         result("secure screen seen (Ctrl+Alt+Del, lock%s) and left again" % (", administrator prompt" if asked else ""), len([d for d in desk if d != "Default"]) >= 2 + asked and desk[-1] == "Default", desk)
-        result("administrator prompt approved from the remote side", asked and "S-1-16-12288" in (read("ok") or ""), "asked by: %s, secure screen came up: %s, program ran as administrator: %s, errors: %s %s" % (read("asked"), asked, "S-1-16-12288" in (read("ok") or ""), read("error1"), read("error2")))
+        result("administrator prompt approved from the remote side", asked and "S-1-16-12288" in (read("ok") or ""), "asked by: %s, secure screen came up: %s, program ran: %s, as administrator: %s, errors: %s %s, end of its own report: %s" % (read("asked"), asked, read("ok") is not None, "S-1-16-12288" in (read("ok") or ""), read("error1"), read("error2"), (read("ok") or "")[-150:]))
     log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
     mine = {k: log.count(v) for k, v in kinds.items()}
     for w in who:

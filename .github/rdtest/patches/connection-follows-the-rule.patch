@@ -1,0 +1,60 @@
+diff --git a/src/server/connection.rs b/src/server/connection.rs
+index bf3b007..16a34f5 100644
+--- a/src/server/connection.rs
++++ b/src/server/connection.rs
+@@ -8235,6 +8235,55 @@ mod test {
+         assert_eq!(get_control_permission_state(Permission::remote_modify, false), None);
+     }
+ 
++    // The test above proves the rule. This one proves that a connection follows it: the login
++    // goes over a real connection whose request says "terminal allowed".
++    #[tokio::test]
++    async fn remotedesk_a_connection_does_not_open_a_terminal_that_is_switched_off() {
++        use hbb_common::{protobuf::Enum, rendezvous_proto::control_permissions::Permission};
++        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
++        let (served, mut controller, addr) = stalled_incoming().await;
++        let mut request = ControlPermissions::new();
++        request.permissions = 2 << (Permission::terminal.value() * 2);
++        let meta = crate::server::ConnectionMeta {
++            control_permissions: Some(request),
++            ..Default::default()
++        };
++        // Not secure, so there is no exchange of keys and the login is the first message.
++        let connection = tokio::spawn(crate::server::create_tcp_connection(
++            crate::server::new_for_test(),
++            served,
++            addr,
++            false,
++            meta,
++        ));
++        let mut login = LoginRequest::new();
++        login.my_id = "peer".to_owned();
++        // Not the ID of this computer: a terminal that gets through is stopped by the very next
++        // check, before a window is started.
++        login.username = "not-this-computer".to_owned();
++        login.set_terminal(Default::default());
++        let mut message = Message::new();
++        message.set_login_request(login);
++        controller.send(&message).await.unwrap();
++        let mut answer = String::new();
++        while answer.is_empty() {
++            let bytes = controller
++                .next_timeout(5000)
++                .await
++                .expect("an answer to the login")
++                .unwrap();
++            let message = Message::parse_from_bytes(&bytes).unwrap();
++            answer = message.login_response().error().to_owned();
++        }
++        assert_eq!(
++            answer, "No permission of terminal",
++            "the connection used the permissions of the request"
++        );
++        drop(controller);
++        assert!(hbb_common::timeout(5000, connection).await.is_ok());
++        assert_eq!(unauthorized_count(), 0);
++    }
++
+     #[test]
+     fn session_scope_login_options_are_limited_to_authenticated_session_type() {
+         let mut option = OptionMessage::new();

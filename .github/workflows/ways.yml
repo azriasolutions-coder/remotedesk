@@ -27,8 +27,8 @@ jobs:
           cargo test -p hbb_common --lib -- config:: 2>&1 | tail -70
           exit ${PIPESTATUS[0]}
   host:
-    if: contains(github.event.head_commit.message, '[ways]')
-    strategy: { fail-fast: false, matrix: { who: [safe, up, safe11] } }
+    if: contains(github.event.head_commit.message, '[ways]') || contains(github.event.head_commit.message, '[upgrade]')
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[ways]') && '[\"safe\",\"up\",\"safe11\"]' || '[\"up\"]') }}" } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52698946849' }}" }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 90
@@ -57,8 +57,8 @@ jobs:
         if: always()
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   from:
-    if: contains(github.event.head_commit.message, '[ways]')
-    strategy: { fail-fast: false, matrix: { who: [safe, up, safe11] } }
+    if: contains(github.event.head_commit.message, '[ways]') || contains(github.event.head_commit.message, '[upgrade]')
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[ways]') && '[\"safe\",\"up\",\"safe11\"]' || '[\"up\"]') }}" } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52480811851' || '52698946849' }}" }
     runs-on: windows-2022
     timeout-minutes: 90

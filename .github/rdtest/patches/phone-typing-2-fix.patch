@@ -1,0 +1,161 @@
+diff --git a/flutter/lib/mobile/pages/remote_page.dart b/flutter/lib/mobile/pages/remote_page.dart
+index 847bd2d..0ba219c 100644
+--- a/flutter/lib/mobile/pages/remote_page.dart
++++ b/flutter/lib/mobile/pages/remote_page.dart
+@@ -93,6 +93,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+   bool _showBar = !isWebDesktop;
+   bool _showGestureHelp = false;
+   String _value = '';
++  Future<void> _typing = Future.value();
+   Orientation? _currentOrientation;
+   final _uniqueKey = UniqueKey();
+   Timer? _iosKeyboardWorkaroundTimer;
+@@ -381,14 +382,10 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+       // clipboard
+       oldValue = '';
+     }
+-    // This length-only diff assumes the IME appends at the end. If an IME
+-    // leaves the caret inside paired punctuation, later insertions can replay
+-    // the closing symbol: "()" -> "(a)" sends ")" instead of "a". This is a
+-    // client text-diff issue, independent of the host keyboard layout.
+     final edit =
+         softKeyboardEdit(oldValue, newValue, filler: initText.length);
+     for (var i = 0; i < edit.backspaces; ++i) {
+-      inputModel.inputKey('VK_BACK');
++      _type(() => inputModel.inputKey('VK_BACK'));
+     }
+     final content = edit.text;
+     if (content.isNotEmpty) {
+@@ -405,15 +402,28 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+                 content == '（）' ||
+                 content == '【】')) {
+           // can not only input content[0], because when input ], [ are also auo insert, which cause ] never be input
+-          bind.sessionInputString(sessionId: sessionId, value: content);
++          _type(() =>
++              bind.sessionInputString(sessionId: sessionId, value: content));
+           _openKeyboardUnlocked();
+           return;
+         }
+-        bind.sessionInputString(sessionId: sessionId, value: content);
++        _type(() =>
++            bind.sessionInputString(sessionId: sessionId, value: content));
+       } else {
+         inputChar(content);
+       }
+     }
++    if (edit.restart) {
++      _openKeyboardUnlocked();
++    }
++  }
++
++  // Every call runs in the background on its own. A backspace or a letter that
++  // overtakes another one changes the text, so each waits for the one before.
++  void _type(Future<void> Function() send) {
++    _typing = _typing.then((_) => send()).catchError((Object e) {
++      debugPrint('Failed to send typed text: $e');
++    });
+   }
+ 
+   // handle mobile virtual keyboard
+@@ -437,7 +447,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     } else if (char == ' ') {
+       char = 'VK_SPACE';
+     }
+-    inputModel.inputKey(char);
++    _type(() => inputModel.inputKey(char));
+   }
+ 
+   void openKeyboard() {
+diff --git a/flutter/lib/models/input_model.dart b/flutter/lib/models/input_model.dart
+index f782b94..d92644a 100644
+--- a/flutter/lib/models/input_model.dart
++++ b/flutter/lib/models/input_model.dart
+@@ -1339,10 +1339,10 @@ class InputModel {
+   /// Send key stroke event.
+   /// [down] indicates the key's state(down or up).
+   /// [press] indicates a click event(down and up).
+-  void inputKey(String name, {bool? down, bool? press}) {
++  Future<void> inputKey(String name, {bool? down, bool? press}) async {
+     if (!keyboardPerm) return;
+     if (isViewCamera) return;
+-    bind.sessionInputKey(
++    await bind.sessionInputKey(
+         sessionId: sessionId,
+         name: name,
+         down: down ?? false,
+diff --git a/flutter/lib/models/soft_keyboard_utils.dart b/flutter/lib/models/soft_keyboard_utils.dart
+index 6c90ed7..5daa4f6 100644
+--- a/flutter/lib/models/soft_keyboard_utils.dart
++++ b/flutter/lib/models/soft_keyboard_utils.dart
+@@ -1,3 +1,7 @@
++import 'dart:math';
++
++import 'package:flutter/widgets.dart';
++
+ /// What has to be sent so that the text on the other computer follows the text
+ /// field of the phone keyboard: first the backspaces, then the text.
+ class SoftKeyboardEdit {
+@@ -12,14 +16,59 @@ class SoftKeyboardEdit {
+ 
+ /// Compares the text field before and after a change by the phone keyboard.
+ ///
++/// A keyboard may replace letters that were typed before: a chosen suggestion,
++/// a corrected word, a swiped word. So everything after the first difference is
++/// deleted and sent again. The caret of the other computer is at the end of
++/// what was typed.
++///
+ /// [filler] is how many "1" the field starts with. Nobody typed them, they are
+-/// there so that backspace always has something to delete.
++/// there so that backspace always has something to delete. They are never sent,
++/// and deleting any number of them counts as one backspace.
+ SoftKeyboardEdit softKeyboardEdit(
+   String oldValue,
+   String newValue, {
+   required int filler,
+ }) {
+-  if (newValue.length == oldValue.length) return const SoftKeyboardEdit(0, '');
+-  if (newValue.length < oldValue.length) return const SoftKeyboardEdit(1, '');
+-  return SoftKeyboardEdit(0, newValue.substring(oldValue.length));
++  // Compared by whole characters: two emoji can share half of their code.
++  final before = oldValue.runes.toList();
++  final after = newValue.runes.toList();
++  final shorter = min(before.length, after.length);
++  var same = 0;
++  while (same < shorter && before[same] == after[same]) {
++    ++same;
++  }
++  var untyped = 0;
++  while (untyped < min(filler, before.length) && before[untyped] == 0x31) {
++    ++untyped;
++  }
++
++  if (same < untyped && after.length > same) {
++    // The caret was moved into the filler. Only what was added there counts,
++    // and if nothing was added it was a backspace.
++    var end = 0;
++    while (end < shorter - same &&
++        before[before.length - 1 - end] == after[after.length - 1 - end]) {
++      ++end;
++    }
++    final added = String.fromCharCodes(after.sublist(same, after.length - end));
++    return SoftKeyboardEdit(added.isEmpty ? 1 : 0, added, restart: true);
++  }
++
++  final removed = String.fromCharCodes(before.sublist(max(same, untyped)));
++  final untypedRemoved = same < untyped && removed.isEmpty ? 1 : 0;
++  return SoftKeyboardEdit(
++    untypedRemoved + _backspacesFor(removed),
++    String.fromCharCodes(after.sublist(same)),
++  );
++}
++
++/// A backspace takes one letter or one vowel point, and an emoji as a whole.
++int _backspacesFor(String text) {
++  var count = 0;
++  for (final character in text.characters) {
++    final codes = character.runes;
++    final emoji = codes.any((code) => code > 0xFFFF || code == 0xFE0F);
++    count += emoji ? 1 : codes.length;
++  }
++  return count;
+ }

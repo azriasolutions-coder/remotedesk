@@ -17,8 +17,8 @@ env:
   PYTHONUTF8: "1"
 jobs:
   host:
-    if: contains(github.event.head_commit.message, '[core]')
-    strategy: { fail-fast: false, matrix: { who: [win, win11, android] } }
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[core]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[phone]') && contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\"]' || '[\"android\"]') }}" } }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 100
     env: { HOLD_MIN: "45", WHO: "${{ matrix.who }}" }
@@ -48,7 +48,7 @@ jobs:
         if: always()
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   win:
-    if: contains(github.event.head_commit.message, '[core]')
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[pc]')
     strategy: { fail-fast: false, matrix: { who: [win, win11] } }
     env: { WHO: "${{ matrix.who }}" }
     runs-on: windows-2022
@@ -112,7 +112,7 @@ jobs:
         if: always()
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   android:
-    if: contains(github.event.head_commit.message, '[core]')
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -122,6 +122,7 @@ jobs:
           python3 -m venv ~/v && ~/v/bin/pip install -q pynacl pillow && echo "$HOME/v/bin" >> $GITHUB_PATH
           gh run download $APK_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D apk && sha256sum apk/*
           echo "$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin" | tr ':' '\n' >> $GITHUB_PATH
+      - run: bash .github/rdtest/word-keyboard/build.sh words
       - name: phone emulator (uses the licences already accepted in the runner image, accepts none)
         run: |
           sudo chmod 666 /dev/kvm

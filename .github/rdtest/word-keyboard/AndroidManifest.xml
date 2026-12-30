@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TEST ONLY. A keyboard without keys, for the emulator: it hands over whole words the way a real phone keyboard does. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.wordkeyboard" android:versionCode="1" android:versionName="1">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+  <application android:label="word keyboard">
+    <service android:name=".Words" android:label="word keyboard" android:permission="android.permission.BIND_INPUT_METHOD" android:exported="true">
+      <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
+      <meta-data android:name="android.view.im" android:resource="@xml/method"/>
+    </service>
+  </application>
+</manifest>

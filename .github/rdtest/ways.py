@@ -40,7 +40,7 @@ def items():
         except Exception: pass
     return r
 def rows(): items(); time.sleep(2); return [q for t, q in items() if t.lower() in ("light", "dark", "follow system")]
-def program(): return hashlib.sha256(open(APP + "\\librustdesk.dll", "rb").read()).hexdigest()[:16] if os.path.exists(APP + "\\librustdesk.dll") else "none"
+def program(): return hashlib.sha256(open(APP + "\\libremotedesk.dll", "rb").read()).hexdigest()[:16] if os.path.exists(APP + "\\libremotedesk.dll") else "none"
 def put(folder):
     subprocess.run([folder + "\\RemoteDesk-install.exe", "--silent-install"], timeout=400); t = time.time()
     while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)

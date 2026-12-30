@@ -1,0 +1,75 @@
+# TEST ONLY, branch test/windows-installer. Unit tests for two changes that are not in any build yet. Builds no program and publishes nothing.
+name: TEST changes for the next build
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: "181d20ef40ff21ce7de0edc99fd8b639e31d14ad"
+jobs:
+  connection:
+    # a login for a terminal over a real connection whose request says "terminal allowed"
+    if: contains(github.event.head_commit.message, '[rd9]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    env: { VCPKG_BINARY_SOURCES: "clear", VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: "${{ env.SOURCE }}" }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: test-branch, sparse-checkout: .github }
+      - run: |
+          git apply --verbose test-branch/.github/rdtest/patches/connection-follows-the-rule.patch && git diff --stat
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet
+          sudo apt-get -y update > /dev/null
+          sudo apt-get install -y clang cmake curl gcc git g++ libasound2-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev libvdpau-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev libpam0g-dev nasm wget > /dev/null
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with: { vcpkgDirectory: "${{ runner.temp }}/vcpkg", vcpkgGitCommitId: "${{ env.VCPKG_COMMIT_ID }}" }
+      - run: $VCPKG_ROOT/vcpkg install --x-install-root="$VCPKG_ROOT/installed" 2>&1 | tail -15
+      - name: both tests pass on the code as it is
+        run: |
+          cargo test --locked --lib -- server::connection::test::remotedesk 2>&1 | tail -40 | tee now.txt
+          grep -q "test result: ok. 2 passed; 0 failed" now.txt
+      - name: the call is lost, as in a bad merge. The old test stays green, the new one must fail
+        run: |
+          python3 - <<'P'
+          p = "src/server/connection.rs"; b = open(p, encoding="utf8", newline="").read().replace("\r\n", "\n"); a = "        let control_permissions = Self::permissions_from_request(control_permissions);\n"
+          assert b.count(a) == 1; open(p, "w", encoding="utf8", newline="").write(b.replace(a, ""))
+          P
+          cargo test --locked --lib -- server::connection::test::remotedesk 2>&1 | tail -40 | tee lost.txt || true
+          grep -q "cannot_open_what_is_switched_off ... ok" lost.txt && grep -q "does_not_open_a_terminal_that_is_switched_off ... FAILED" lost.txt && grep "used the permissions of the request" lost.txt
+  typing:
+    # what the phone sends when its keyboard replaces letters that were typed before
+    if: contains(github.event.head_commit.message, '[typing]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}", T: test/soft_keyboard_utils_test.dart, L: lib/models/soft_keyboard_utils.dart }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: "${{ env.SOURCE }}" }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: test-branch, sparse-checkout: .github }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with: { channel: stable, flutter-version: "3.24.5" }
+      - run: |
+          (cd "$(dirname "$(dirname "$(which flutter)")")" && git apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff")
+          cd flutter && flutter pub get --enforce-lockfile | tail -3
+      - name: today's rule, the same test must fail
+        run: |
+          git apply --verbose test-branch/.github/rdtest/patches/phone-typing-1-test.patch
+          cd flutter && (flutter test --no-pub --timeout 60s $T 2>&1 | tee ../today.txt || true)
+          grep -q "before heloo" ../today.txt && grep -q "+6 -9: Some tests failed" ../today.txt
+      - name: with the fix it passes
+        run: |
+          git apply --verbose test-branch/.github/rdtest/patches/phone-typing-2-fix.patch
+          cd flutter && flutter test --no-pub --timeout 60s $T 2>&1 | tee ../fixed.txt; grep -q "+15: All tests passed" ../fixed.txt
+      - name: the page that uses it has no error (with the bridge file of the finished build)
+        run: |
+          gh run download 52698946849 -R $GITHUB_REPOSITORY -n bridge-artifact -D . && ls flutter/lib/generated_bridge.dart
+          cd flutter && (dart format --output=none --set-exit-if-changed $L $T || true)
+          dart analyze lib/mobile/pages/remote_page.dart lib/models/input_model.dart $L $T 2>&1 | tee ../analyze.txt || true
+          ! grep -E "^ *error " ../analyze.txt
