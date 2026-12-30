@@ -719,7 +719,7 @@ impl Connection<'_> {
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
         #[cfg(test)]
-        test::let_in_if_asked(&mut conn);
+        test::prepare_if_asked(&mut conn);
         let addr = hbb_common::try_into_v4(addr);
         if !conn.on_open(addr).await {
             conn.closed = true;
@@ -8290,55 +8290,57 @@ mod test {
         assert_eq!(unauthorized_count(), 0);
     }
 
-    // "Lock after the session ends" (RD-10): whatever ends a session that was let in, the
-    // computer must not stay open. A session runs here over a real connection. Two things are
-    // replaced: it is let in without a login, and a lock is counted instead of done.
-    struct LetIn {
+    // A session over a real connection, prepared by the test in place of a login. Two things of
+    // the computer are replaced here: a lock is counted instead of done, and whether the screen is
+    // open is what the test says.
+    struct Held {
         inner: ConnInner,
         from_cm: mpsc::UnboundedSender<ipc::Data>,
         from_authed: mpsc::UnboundedSender<ipc::Data>,
+        to_cm: mpsc::UnboundedReceiver<ipc::Data>,
     }
 
+    type Prepare = Box<dyn for<'a> FnOnce(&mut Connection<'a>)>;
+
     thread_local! {
-        static LET_IN_WITH_LOCK: std::cell::Cell<Option<bool>> = Default::default();
-        static LET_IN: std::cell::RefCell<Option<LetIn>> = Default::default();
+        static PREPARE: std::cell::RefCell<Option<Prepare>> = Default::default();
+        static HELD: std::cell::RefCell<Option<Held>> = Default::default();
         static LOCKS: std::cell::Cell<usize> = Default::default();
+        static SCREEN_OPEN: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(true));
     }
 
     pub(super) fn count_a_lock() {
         LOCKS.with(|n| n.set(n.get() + 1));
     }
 
-    pub(super) fn let_in_if_asked(conn: &mut Connection<'_>) {
-        let Some(lock) = LET_IN_WITH_LOCK.with(|x| x.take()) else {
+    pub(super) fn prepare_if_asked(conn: &mut Connection<'_>) {
+        let Some(prepare) = PREPARE.with(|x| x.borrow_mut().take()) else {
             return;
         };
+        prepare(conn);
+        // Taken, so that no connection window is started.
+        let window = conn.start_cm_ipc_para.take().unwrap();
+        let held = Held {
+            inner: conn.inner.clone(),
+            from_cm: window.tx_from_cm,
+            from_authed: conn.tx_from_authed.clone(),
+            to_cm: window.rx_to_cm,
+        };
+        HELD.with(|x| *x.borrow_mut() = Some(held));
+    }
+
+    fn let_in(conn: &mut Connection<'_>) {
         conn.authorized = true;
         conn.unauthorized_id = None;
         conn.keyboard = true;
-        conn.lock_after_session_end = lock;
-        let from_cm = conn.start_cm_ipc_para.as_ref().unwrap().tx_from_cm.clone();
-        let let_in = LetIn {
-            inner: conn.inner.clone(),
-            from_cm,
-            from_authed: conn.tx_from_authed.clone(),
-        };
-        LET_IN.with(|x| *x.borrow_mut() = Some(let_in));
     }
 
-    // Ends one session by `end` and tells how often the computer was locked. The other side
-    // stays connected and reads nothing, like a phone that lost its network, unless `end`
-    // drops it.
-    async fn locks_when_a_session_ends(
-        lock: bool,
-        end: impl FnOnce(&mut LetIn, &mut Option<Stream>),
-    ) -> usize {
-        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        LET_IN_WITH_LOCK.with(|x| x.set(Some(lock)));
+    async fn start_session(
+        prepare: Prepare,
+    ) -> (tokio::task::JoinHandle<ResultType<()>>, Stream, Held) {
+        PREPARE.with(|x| *x.borrow_mut() = Some(prepare));
         LOCKS.with(|n| n.set(0));
         let (served, controller, addr) = stalled_incoming().await;
-        let mut controller = Some(controller);
-        let started = Instant::now();
         let session = tokio::spawn(crate::server::create_tcp_connection(
             crate::server::new_for_test(),
             served,
@@ -8346,15 +8348,31 @@ mod test {
             false,
             Default::default(),
         ));
-        let mut let_in = None;
         for _ in 0..200 {
-            let_in = LET_IN.with(|x| x.borrow_mut().take());
-            if let_in.is_some() {
-                break;
+            if let Some(held) = HELD.with(|x| x.borrow_mut().take()) {
+                return (session, controller, held);
             }
             hbb_common::sleep(0.02).await;
         }
-        end(&mut let_in.expect("the session started"), &mut controller);
+        panic!("the session did not start");
+    }
+
+    // "Lock after the session ends" (RD-10): whatever ends a session that was let in, the
+    // computer must not stay open. The other side stays connected and reads nothing, like a phone
+    // that lost its network, unless `end` drops it. Tells how often the computer was locked.
+    async fn locks_when_a_session_ends(
+        lock: bool,
+        end: impl FnOnce(&mut Held, &mut Option<Stream>),
+    ) -> usize {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let started = Instant::now();
+        let (session, controller, mut held) = start_session(Box::new(move |conn| {
+            let_in(conn);
+            conn.lock_after_session_end = lock;
+        }))
+        .await;
+        let mut controller = Some(controller);
+        end(&mut held, &mut controller);
         let ended = hbb_common::timeout(40_000, session).await;
         assert!(matches!(ended, Ok(Ok(Ok(())))), "the session ended");
         // The rule of 30 seconds without an answer locks by itself and would hide the fault.
@@ -8370,7 +8388,7 @@ mod test {
 
     #[tokio::test]
     async fn remotedesk_lock_when_the_picture_cannot_be_sent() {
-        let locks = locks_when_a_session_ends(true, |session, _| {
+        let locks = locks_when_a_session_ends(true, |held, _| {
             for _ in 0..TOO_MUCH {
                 let mut frames = EncodedVideoFrames::new();
                 frames.frames.push(EncodedVideoFrame {
@@ -8379,22 +8397,27 @@ mod test {
                 });
                 let mut frame = VideoFrame::new();
                 frame.set_vp9s(frames);
-                session.inner.send(Arc::new(msg(|m| m.set_video_frame(frame))));
+                held.inner.send(Arc::new(msg(|m| m.set_video_frame(frame))));
             }
         })
         .await;
         assert_eq!(locks, 1, "the computer stayed open");
     }
 
+    fn chat(text: String) -> Message {
+        misc_msg(|m| {
+            m.set_chat_message(ChatMessage {
+                text,
+                ..Default::default()
+            })
+        })
+    }
+
     #[tokio::test]
     async fn remotedesk_lock_when_anything_else_cannot_be_sent() {
-        let locks = locks_when_a_session_ends(true, |session, _| {
+        let locks = locks_when_a_session_ends(true, |held, _| {
             for _ in 0..TOO_MUCH {
-                let chat = ChatMessage {
-                    text: "x".repeat(1 << 20),
-                    ..Default::default()
-                };
-                session.inner.send(Arc::new(misc_msg(|m| m.set_chat_message(chat))));
+                held.inner.send(Arc::new(chat("x".repeat(1 << 20))));
             }
         })
         .await;
@@ -8403,8 +8426,8 @@ mod test {
 
     #[tokio::test]
     async fn remotedesk_lock_when_the_service_is_stopped() {
-        let locks = locks_when_a_session_ends(true, |session, _| {
-            session.inner.send(Arc::new(misc_msg(|m| m.set_stop_service(true))));
+        let locks = locks_when_a_session_ends(true, |held, _| {
+            held.inner.send(Arc::new(misc_msg(|m| m.set_stop_service(true))));
         })
         .await;
         assert_eq!(locks, 1, "the computer stayed open");
@@ -8412,8 +8435,8 @@ mod test {
 
     #[tokio::test]
     async fn remotedesk_lock_when_the_connection_window_fails() {
-        let locks = locks_when_a_session_ends(true, |session, _| {
-            session.from_cm.send(ipc::Data::CmErr("window lost".into())).ok();
+        let locks = locks_when_a_session_ends(true, |held, _| {
+            held.from_cm.send(ipc::Data::CmErr("window lost".into())).ok();
         })
         .await;
         assert_eq!(locks, 1, "the computer stayed open");
@@ -8435,11 +8458,314 @@ mod test {
     // and their own session locks when it ends.
     #[tokio::test]
     async fn remotedesk_lock_control_not_while_somebody_else_works() {
-        let locks = locks_when_a_session_ends(true, |session, _| {
-            session.from_authed.send(ipc::Data::Close).ok();
+        let locks = locks_when_a_session_ends(true, |held, _| {
+            held.from_authed.send(ipc::Data::Close).ok();
         })
         .await;
         assert_eq!(locks, 0, "it locked the session of somebody else");
+    }
+
+    // Files and the clipboard behind a locked screen (RD-13).
+    const LOCKED_TEXT: &str = "The computer is locked. Unlock its screen first, then transfer files.";
+
+    async fn next_message(side: &mut Stream) -> Message {
+        let bytes = side
+            .next_timeout(10_000)
+            .await
+            .expect("a message within 10 seconds")
+            .unwrap();
+        Message::parse_from_bytes(&bytes).unwrap()
+    }
+
+    fn file_session(conn: &mut Connection<'_>) {
+        conn.file_transfer = Some((String::new(), false));
+    }
+
+    fn file_action(set: impl FnOnce(&mut FileAction)) -> Message {
+        msg(|m| {
+            let mut action = FileAction::new();
+            set(&mut action);
+            m.set_file_action(action);
+        })
+    }
+
+    // The person at the computer accepts a connection for files. What does the other side get?
+    async fn answer_to_a_file_connection(screen_open: Option<bool>) -> Result<(), String> {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let (session, mut controller, held) = start_session(Box::new(file_session)).await;
+        held.from_cm.send(ipc::Data::Authorize).ok();
+        let answer = loop {
+            let mut message = next_message(&mut controller).await;
+            if message.has_login_response() {
+                break message.take_login_response();
+            }
+        };
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        if answer.has_peer_info() {
+            Ok(())
+        } else {
+            Err(answer.error().to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_no_connection_while_the_screen_is_locked() {
+        let answer = answer_to_a_file_connection(Some(false)).await;
+        assert_eq!(answer, Err(LOCKED_TEXT.to_owned()));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_no_connection_when_nobody_can_tell() {
+        let answer = answer_to_a_file_connection(None).await;
+        assert_eq!(answer, Err(LOCKED_TEXT.to_owned()));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_control_connection_with_an_open_screen() {
+        assert_eq!(answer_to_a_file_connection(Some(true)).await, Ok(()));
+    }
+
+    struct Asked {
+        // the numbers of the requests that were refused because of the lock
+        refused: Vec<i32>,
+        // how often the other side was told in a window of its own
+        told: usize,
+        // what reached the process that touches the files
+        passed_on: Vec<String>,
+    }
+
+    // A connection for files that is already open asks for everything there is.
+    async fn ask_for_everything(screen_open: Option<bool>) -> Asked {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let (session, mut controller, mut held) = start_session(Box::new(|conn| {
+            let_in(conn);
+            file_session(conn);
+        }))
+        .await;
+        let nowhere = || "/remotedesk-test-nowhere/file".to_owned();
+        let requests = [
+            file_action(|a| a.mut_read_dir().path = nowhere()),
+            file_action(|a| a.mut_read_empty_dirs().path = nowhere()),
+            file_action(|a| {
+                a.mut_all_files().id = 11;
+                a.mut_all_files().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_send().id = 12;
+                a.mut_send().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_receive().id = 13;
+                a.mut_receive().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_remove_dir().id = 14;
+                a.mut_remove_dir().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_remove_file().id = 15;
+                a.mut_remove_file().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_create().id = 16;
+                a.mut_create().path = nowhere();
+            }),
+            file_action(|a| {
+                a.mut_rename().id = 17;
+                a.mut_rename().path = nowhere();
+            }),
+            // Not a new request: a copy that runs can always be stopped.
+            file_action(|a| a.mut_cancel().id = 18),
+            // Answered in any case, so everything before it was dealt with.
+            msg(|m| m.mut_test_delay().from_client = true),
+        ];
+        for request in &requests {
+            controller.send(request).await.unwrap();
+        }
+        let mut asked = Asked {
+            refused: vec![],
+            told: 0,
+            passed_on: vec![],
+        };
+        loop {
+            let message = next_message(&mut controller).await;
+            if message.has_test_delay() && message.test_delay().from_client {
+                break;
+            }
+            if message.has_message_box() && message.message_box().text == LOCKED_TEXT {
+                asked.told += 1;
+            }
+            if message.file_response().has_error()
+                && message.file_response().error().error == LOCKED_TEXT
+            {
+                asked.refused.push(message.file_response().error().id);
+            }
+        }
+        while let Ok(data) = held.to_cm.try_recv() {
+            if let ipc::Data::FS(request) = data {
+                let name = format!("{:?}", request);
+                let end = name.find(|c: char| !c.is_alphanumeric()).unwrap_or(name.len());
+                asked.passed_on.push(name[..end].to_owned());
+            }
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        asked
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_no_request_while_the_screen_is_locked() {
+        for screen_open in [Some(false), None] {
+            let asked = ask_for_everything(screen_open).await;
+            // Reading a folder has the number 0. Reading the empty folders has none.
+            assert_eq!(asked.refused, [0, 11, 12, 13, 14, 15, 16, 17], "{screen_open:?}");
+            assert_eq!(asked.passed_on, ["CancelWrite", "CancelRead"], "{screen_open:?}");
+            assert_eq!(asked.told, 1, "told once, not once for each file");
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_control_requests_with_an_open_screen() {
+        let asked = ask_for_everything(Some(true)).await;
+        assert!(asked.refused.is_empty() && asked.told == 0, "{:?}", asked.refused);
+        for name in ["ReadDir", "ReadEmptyDirs", "NewWrite", "RemoveDir", "RemoveFile"] {
+            assert!(asked.passed_on.iter().any(|x| x == name), "{name} got lost");
+        }
+        for name in ["CreateDir", "Rename", "CancelWrite", "CancelRead"] {
+            assert!(asked.passed_on.iter().any(|x| x == name), "{name} got lost");
+        }
+    }
+
+    // Two files are fetched one after the other and the screen is locked during the first one.
+    #[tokio::test]
+    async fn remotedesk_files_a_running_copy_ends_well_and_the_next_one_is_refused() {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(Some(true)));
+        let content: Vec<u8> = (0..24_000_000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let path = std::env::temp_dir().join(format!("remotedesk-lock-{}", std::process::id()));
+        std::fs::write(&path, &content).unwrap();
+        let fetch = |id: i32| {
+            let path = path.to_string_lossy().to_string();
+            file_action(move |a| {
+                a.mut_send().id = id;
+                a.mut_send().path = path;
+            })
+        };
+        let (session, mut controller, _held) = start_session(Box::new(|conn| {
+            let_in(conn);
+            file_session(conn);
+        }))
+        .await;
+        controller.send(&fetch(1)).await.unwrap();
+        let (mut arrived, mut refused, mut done) = (Vec::new(), false, false);
+        while !(refused && done) {
+            let message = next_message(&mut controller).await;
+            let response = message.file_response();
+            if response.has_block() {
+                assert_eq!(response.block().id, 1, "a file came that was asked for after the lock");
+                let first = arrived.is_empty();
+                if response.block().compressed {
+                    let block = hbb_common::compress::decompress(&response.block().data);
+                    arrived.extend_from_slice(&block);
+                } else {
+                    arrived.extend_from_slice(&response.block().data);
+                }
+                if first {
+                    SCREEN_OPEN.with(|x| x.set(Some(false)));
+                    controller.send(&fetch(2)).await.unwrap();
+                }
+            } else if response.has_error() {
+                assert_eq!(response.error().id, 2, "{}", response.error().error);
+                assert_eq!(response.error().error, LOCKED_TEXT);
+                assert!(!done, "it was refused only after the first file had ended");
+                refused = true;
+            } else if response.has_done() {
+                assert_eq!(response.done().id, 1, "the second file was served behind the lock");
+                done = true;
+            }
+        }
+        std::fs::remove_file(&path).ok();
+        assert!(arrived == content, "the first file is not whole");
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+    }
+
+    // Text that is copied on this computer goes to the other side by itself.
+    async fn copied_texts_that_went_out(screen_open: Option<bool>) -> usize {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let (session, mut controller, mut held) =
+            start_session(Box::new(|conn| let_in(conn))).await;
+        let copied = Clipboard {
+            content: b"copied".to_vec().into(),
+            ..Default::default()
+        };
+        let mut several = MultiClipboards::new();
+        several.clipboards.push(copied.clone());
+        held.inner.send(Arc::new(msg(|m| m.set_clipboard(copied))));
+        held.inner.send(Arc::new(msg(|m| m.set_multi_clipboards(several))));
+        held.inner.send(Arc::new(chat("last".to_owned())));
+        let mut texts = 0;
+        loop {
+            let message = next_message(&mut controller).await;
+            texts += (message.has_clipboard() || message.has_multi_clipboards()) as usize;
+            if message.misc().chat_message().text == "last" {
+                break;
+            }
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        texts
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_no_copied_text_while_the_screen_is_locked() {
+        assert_eq!(copied_texts_that_went_out(Some(false)).await, 0);
+        assert_eq!(copied_texts_that_went_out(None).await, 0);
+    }
+
+    #[tokio::test]
+    async fn remotedesk_files_control_copied_text_with_an_open_screen() {
+        assert_eq!(copied_texts_that_went_out(Some(true)).await, 2);
+    }
+
+    // Files that were copied on this computer earlier, and the other side pastes now.
+    #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
+    #[tokio::test]
+    async fn remotedesk_files_no_copied_files_while_the_screen_is_locked() {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(Some(false)));
+        let (session, mut controller, _held) =
+            start_session(Box::new(|conn| let_in(conn))).await;
+        let paste = |set: fn(&mut Cliprdr)| {
+            msg(|m| {
+                let mut clip = Cliprdr::new();
+                set(&mut clip);
+                m.set_cliprdr(clip);
+            })
+        };
+        let list = paste(|c| c.mut_format_data_request().requested_format_id = 1);
+        let part = paste(|c| c.mut_file_contents_request().stream_id = 7);
+        controller.send(&list).await.unwrap();
+        controller.send(&part).await.unwrap();
+        let (mut list_refused, mut part_refused, mut told) = (false, false, false);
+        while !(list_refused && part_refused && told) {
+            let message = next_message(&mut controller).await;
+            let clip = message.cliprdr();
+            list_refused |=
+                clip.has_format_data_response() && clip.format_data_response().msg_flags == 2;
+            part_refused |= clip.has_file_contents_response()
+                && clip.file_contents_response().msg_flags == 2
+                && clip.file_contents_response().stream_id == 7;
+            told |= message.message_box().text == LOCKED_TEXT;
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
     }
 
     #[test]
