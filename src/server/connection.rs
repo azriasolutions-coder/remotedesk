@@ -8427,6 +8427,20 @@ mod test {
         conn.authorized = true;
         conn.unauthorized_id = None;
         conn.keyboard = true;
+        // The entry that a login makes. Without it every message counts as out of scope and is
+        // thrown away before it reaches a rule: a refusal could not be told from "never arrived".
+        let kind = if conn.file_transfer.is_some() {
+            AuthConnType::FileTransfer
+        } else {
+            AuthConnType::Remote
+        };
+        conn.authed_conn_id = Some(super::raii::AuthedConnID::new(
+            conn.inner.id(),
+            kind,
+            conn.session_key(),
+            conn.tx_from_authed.clone(),
+            conn.lr.clone(),
+        ));
     }
 
     async fn start_session(
@@ -8575,6 +8589,12 @@ mod test {
         conn.file_transfer = Some((String::new(), false));
     }
 
+    // In this order: what the connection is for decides which messages it may send.
+    fn let_in_for_files(conn: &mut Connection<'_>) {
+        file_session(conn);
+        let_in(conn);
+    }
+
     fn file_action(set: impl FnOnce(&mut FileAction)) -> Message {
         msg(|m| {
             let mut action = FileAction::new();
@@ -8634,11 +8654,7 @@ mod test {
     async fn ask_for_everything(screen_open: Option<bool>) -> Asked {
         let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         SCREEN_OPEN.with(|x| x.set(screen_open));
-        let (session, mut controller, mut held) = start_session(Box::new(|conn| {
-            let_in(conn);
-            file_session(conn);
-        }))
-        .await;
+        let (session, mut controller, mut held) = start_session(Box::new(let_in_for_files)).await;
         let nowhere = || "/remotedesk-test-nowhere/file".to_owned();
         let requests = [
             file_action(|a| a.mut_read_dir().path = nowhere()),
@@ -8750,11 +8766,7 @@ mod test {
                 a.mut_send().path = path;
             })
         };
-        let (session, mut controller, _held) = start_session(Box::new(|conn| {
-            let_in(conn);
-            file_session(conn);
-        }))
-        .await;
+        let (session, mut controller, _held) = start_session(Box::new(let_in_for_files)).await;
         controller.send(&fetch(1)).await.unwrap();
         let (mut arrived, mut refused, mut done) = (Vec::new(), false, false);
         while !(refused && done) {
@@ -8828,14 +8840,33 @@ mod test {
         assert_eq!(copied_texts_that_went_out(Some(true)).await, 2);
     }
 
-    // Files that were copied on this computer earlier, and the other side pastes now.
-    #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
-    #[tokio::test]
-    async fn remotedesk_files_no_copied_files_while_the_screen_is_locked() {
+    // A file that was copied on this computer earlier, and the other side pastes it now. The same
+    // file lies ready every time, so nothing but the screen decides whether it goes out.
+    #[cfg(feature = "unix-file-copy-paste")]
+    #[derive(Debug, Default, PartialEq)]
+    struct Pasted {
+        // 1 = here it is, 2 = refused
+        list: i32,
+        part: i32,
+        content: Vec<u8>,
+        told: bool,
+    }
+
+    #[cfg(feature = "unix-file-copy-paste")]
+    async fn paste_a_copied_file(screen_open: Option<bool>) -> Pasted {
+        use ::clipboard::platform::unix::serv_files;
         let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        SCREEN_OPEN.with(|x| x.set(Some(false)));
-        let (session, mut controller, _held) =
-            start_session(Box::new(|conn| let_in(conn))).await;
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let path = std::env::temp_dir().join(format!("remotedesk-paste-{}", std::process::id()));
+        std::fs::write(&path, b"copied earlier").unwrap();
+        serv_files::sync_files(&[path.to_string_lossy().to_string()]).unwrap();
+        let (session, mut controller, _held) = start_session(Box::new(|conn| {
+            let_in(conn);
+            conn.lr.version = VERSION.to_owned();
+            conn.file = true;
+            conn.enable_file_transfer = true;
+        }))
+        .await;
         let paste = |set: fn(&mut Cliprdr)| {
             msg(|m| {
                 let mut clip = Cliprdr::new();
@@ -8843,23 +8874,67 @@ mod test {
                 m.set_cliprdr(clip);
             })
         };
-        let list = paste(|c| c.mut_format_data_request().requested_format_id = 1);
-        let part = paste(|c| c.mut_file_contents_request().stream_id = 7);
-        controller.send(&list).await.unwrap();
-        controller.send(&part).await.unwrap();
-        let (mut list_refused, mut part_refused, mut told) = (false, false, false);
-        while !(list_refused && part_refused && told) {
+        let requests = [
+            paste(|c| c.mut_format_data_request().requested_format_id = 1),
+            paste(|c| {
+                let part = c.mut_file_contents_request();
+                part.stream_id = 7;
+                part.dw_flags = 2;
+                part.cb_requested = 1000;
+            }),
+            // Answered in any case, so everything before it was dealt with.
+            msg(|m| m.mut_test_delay().from_client = true),
+        ];
+        for request in &requests {
+            controller.send(request).await.unwrap();
+        }
+        let mut pasted = Pasted::default();
+        loop {
             let message = next_message(&mut controller).await;
+            if message.has_test_delay() && message.test_delay().from_client {
+                break;
+            }
             let clip = message.cliprdr();
-            list_refused |=
-                clip.has_format_data_response() && clip.format_data_response().msg_flags == 2;
-            part_refused |= clip.has_file_contents_response()
-                && clip.file_contents_response().msg_flags == 2
-                && clip.file_contents_response().stream_id == 7;
-            told |= message.message_box().text == LOCKED_TEXT;
+            if clip.has_format_data_response() {
+                pasted.list = clip.format_data_response().msg_flags;
+            }
+            if clip.has_file_contents_response() {
+                assert_eq!(clip.file_contents_response().stream_id, 7);
+                pasted.part = clip.file_contents_response().msg_flags;
+                pasted.content = clip.file_contents_response().requested_data.to_vec();
+            }
+            pasted.told |= message.message_box().text == LOCKED_TEXT;
         }
         drop(controller);
         assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        serv_files::clear_files();
+        std::fs::remove_file(&path).ok();
+        pasted
+    }
+
+    #[cfg(feature = "unix-file-copy-paste")]
+    #[tokio::test]
+    async fn remotedesk_files_no_copied_files_while_the_screen_is_locked() {
+        let refused = Pasted {
+            list: 2,
+            part: 2,
+            content: vec![],
+            told: true,
+        };
+        assert_eq!(paste_a_copied_file(Some(false)).await, refused);
+        assert_eq!(paste_a_copied_file(None).await, refused);
+    }
+
+    #[cfg(feature = "unix-file-copy-paste")]
+    #[tokio::test]
+    async fn remotedesk_files_control_copied_files_with_an_open_screen() {
+        let served = Pasted {
+            list: 1,
+            part: 1,
+            content: b"copied earlier".to_vec(),
+            told: false,
+        };
+        assert_eq!(paste_a_copied_file(Some(true)).await, served);
     }
 
     #[test]
