@@ -36,7 +36,7 @@ use crate::{
     log,
     password_security::{
         decrypt_str_or_original, decrypt_vec_or_original, encrypt_str_or_original,
-        encrypt_vec_or_original, symmetric_crypt,
+        encrypt_vec_or_original, saved_secrets, symmetric_crypt,
     },
 };
 
@@ -281,6 +281,9 @@ pub struct Resolution {
 pub struct PeerConfig {
     #[serde(default, deserialize_with = "deserialize_vec_u8")]
     pub password: Vec<u8>,
+    // Android: there are saved secrets that were not opened when this was read. They stay on the disk.
+    #[serde(skip)]
+    pub secrets_locked: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub trusted_device_v2: String,
     #[serde(default, deserialize_with = "deserialize_size")]
@@ -410,6 +413,7 @@ impl Default for PeerConfig {
     fn default() -> Self {
         Self {
             password: Default::default(),
+            secrets_locked: false,
             trusted_device_v2: Default::default(),
             size: Default::default(),
             size_ft: Default::default(),
@@ -1818,6 +1822,7 @@ impl Config {
 }
 
 const PEERS: &str = "peers";
+const SECRET_OPTIONS: [&str; 3] = ["rdp_password", "os-username", "os-password"];
 static PEER_CONFIG_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 impl PeerConfig {
@@ -1891,6 +1896,135 @@ impl PeerConfig {
             log::error!("Failed to store config: {}", err);
         }
         NEW_STORED_PEER_CONFIG.lock().unwrap().insert(id.to_owned());
+    }
+
+    /// Android: puts the saved secrets in place, or takes them out if their key is not here.
+    /// True if the file has to be written again: one is kept in the former way, or is lost.
+    fn open_secrets(&mut self) -> bool {
+        use saved_secrets::Saved;
+        let (mut locked, mut store) = (false, false);
+        let mut read = |saved: &[u8]| match saved_secrets::open(saved) {
+            Saved::Nothing => vec![],
+            Saved::Open(secret) => secret,
+            Saved::Locked => {
+                locked = true;
+                vec![]
+            }
+            Saved::Former(secret) => {
+                store = true;
+                secret
+            }
+            Saved::Lost => {
+                store = true;
+                vec![]
+            }
+        };
+        self.password = read(&self.password);
+        for opt in SECRET_OPTIONS {
+            if let Some(v) = self.options.get_mut(opt) {
+                *v = String::from_utf8_lossy(&read(v.as_bytes())).to_string();
+            }
+        }
+        self.options
+            .retain(|k, v| !v.is_empty() || !SECRET_OPTIONS.contains(&k.as_str()));
+        self.secrets_locked = locked;
+        store
+    }
+
+    /// Android: what goes to the disk. An empty secret removes the saved one only if it could be read.
+    fn seal_secrets(&mut self, stored: &Self) {
+        let keep = self.secrets_locked || !saved_secrets::is_open();
+        let seal = |secret: &[u8], stored: &[u8]| match saved_secrets::seal(secret) {
+            Some(v) if !(v.is_empty() && keep) => v.into_bytes(),
+            _ => stored.to_vec(),
+        };
+        self.password = seal(&self.password, &stored.password);
+        for opt in SECRET_OPTIONS {
+            let secret = self.options.remove(opt).unwrap_or_default();
+            let saved = stored.options.get(opt).cloned().unwrap_or_default();
+            let v = seal(secret.as_bytes(), saved.as_bytes());
+            if !v.is_empty() {
+                let v = String::from_utf8_lossy(&v).to_string();
+                self.options.insert(opt.to_owned(), v);
+            }
+        }
+    }
+
+    fn token_is_sealed(token: &str) -> bool {
+        let token = serde_json::from_str::<serde_json::Value>(token).unwrap_or_default();
+        serde_json::from_value::<Vec<u8>>(token["ciphertext"].clone())
+            .map_or(false, |v| saved_secrets::is_sealed(&v))
+    }
+
+    /// Android, once the key is here or cannot be had: every saved secret is sealed, or it is removed.
+    /// Returns how many computers lost their saved password by that.
+    pub fn renew_saved_secrets() -> usize {
+        let has_password = |id: &str| Self::has_saved_password(id);
+        let mut lost = 0;
+        for (id, _, _) in Self::get_vec_id_modified_time_path(&None) {
+            let before = has_password(&id);
+            if saved_secrets::is_open() {
+                Self::load(&id);
+            }
+            if let Err(err) = Self::remove_former_secrets(&id) {
+                log::error!("Failed to clean the saved secrets of '{}': {}", id, err);
+            }
+            if before && !has_password(&id) {
+                lost += 1;
+            }
+        }
+        lost
+    }
+
+    fn remove_former_secrets(id: &str) -> crate::ResultType<()> {
+        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+        let mut config: Self = try_load_path(Self::path(id))?;
+        let former = |v: &[u8]| !v.is_empty() && !saved_secrets::is_sealed(v);
+        let mut changed = false;
+        if former(&config.password) {
+            config.password.clear();
+            changed = true;
+        }
+        for opt in SECRET_OPTIONS {
+            if config.options.get(opt).map_or(false, |v| former(v.as_bytes())) {
+                config.options.remove(opt);
+                changed = true;
+            }
+        }
+        if !config.trusted_device_v2.is_empty() && !Self::token_is_sealed(&config.trusted_device_v2)
+        {
+            config.trusted_device_v2.clear();
+            changed = true;
+        }
+        if changed {
+            store_path(Self::path(id), config)?;
+            NEW_STORED_PEER_CONFIG.lock().unwrap().insert(id.to_owned());
+        }
+        Ok(())
+    }
+
+    /// Looks at the file only, so that it can also be answered while the secrets are locked.
+    pub fn has_saved_password(id: &str) -> bool {
+        try_load_path::<Self>(Self::path(id)).map_or(false, |c| !c.password.is_empty())
+    }
+
+    /// The same for everything that a connection to this computer would open.
+    pub fn has_saved_secrets(id: &str) -> bool {
+        try_load_path::<Self>(Self::path(id)).map_or(false, |c| {
+            !c.password.is_empty()
+                || !c.trusted_device_v2.is_empty()
+                || SECRET_OPTIONS.iter().any(|x| c.options.contains_key(*x))
+        })
+    }
+
+    /// Android: removes the saved password also while it is locked.
+    pub fn forget_saved_password(id: &str) -> crate::ResultType<()> {
+        let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
+        let mut config: Self = try_load_path(Self::path(id))?;
+        config.password.clear();
+        store_path(Self::path(id), config)?;
+        NEW_STORED_PEER_CONFIG.lock().unwrap().insert(id.to_owned());
+        Ok(())
     }
 
     pub fn get_trusted_device_v2(id: &str) -> crate::ResultType<String> {
@@ -3846,6 +3980,166 @@ mod tests {
             let cfg = toml::from_str::<PeerConfig>(wrong_field_str);
             assert_eq!(cfg, Ok(cfg_to_compare), "Failed to test wrong_field_str");
         }
+    }
+
+    // A phone with one saved computer. `former` is how the versions up to now kept it.
+    struct Phone(&'static str);
+
+    impl Phone {
+        const PASSWORD: [u8; 32] = [9; 32];
+
+        fn new(id: &'static str, former: bool, key: Option<u8>) -> Self {
+            PeerConfig::remove(id);
+            saved_secrets::LIKE_ANDROID.with(|x| x.set(!former));
+            saved_secrets::forget_key();
+            if let Some(key) = key {
+                assert!(saved_secrets::set_key(&[key; 32]));
+            }
+            let mut config = PeerConfig::default();
+            config.password = Self::PASSWORD.to_vec();
+            config
+                .options
+                .insert("os-password".to_owned(), "of windows".to_owned());
+            config.store(id);
+            saved_secrets::LIKE_ANDROID.with(|x| x.set(true));
+            Self(id)
+        }
+
+        // The file as it is.
+        fn file(&self) -> (String, String) {
+            let config: PeerConfig = try_load_path(PeerConfig::path(self.0)).unwrap();
+            let option = config.options.get("os-password").cloned();
+            (
+                String::from_utf8_lossy(&config.password).to_string(),
+                option.unwrap_or_default(),
+            )
+        }
+
+        fn sealed(&self) -> bool {
+            let (password, option) = self.file();
+            password.starts_with("ks1:") && option.starts_with("ks1:")
+        }
+
+        fn read(&self) -> (Vec<u8>, Option<String>) {
+            let config = PeerConfig::load(self.0);
+            let option = config.options.get("os-password").cloned();
+            (config.password, option)
+        }
+
+        fn all() -> (Vec<u8>, Option<String>) {
+            (Self::PASSWORD.to_vec(), Some("of windows".to_owned()))
+        }
+    }
+
+    impl Drop for Phone {
+        fn drop(&mut self) {
+            saved_secrets::LIKE_ANDROID.with(|x| x.set(false));
+            saved_secrets::forget_key();
+            PeerConfig::remove(self.0);
+        }
+    }
+
+    #[test]
+    fn saved_secrets_are_read_only_with_the_key() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000001", false, Some(1));
+        assert!(phone.sealed(), "{:?}", phone.file());
+        assert_eq!(phone.read(), Phone::all());
+
+        saved_secrets::forget_key();
+        assert_eq!(phone.read(), (vec![], None));
+        assert!(PeerConfig::has_saved_password(phone.0));
+        assert!(PeerConfig::has_saved_secrets(phone.0));
+    }
+
+    #[test]
+    fn saved_secrets_stay_when_something_else_is_saved_while_they_are_locked() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000002", false, Some(1));
+        let before = phone.file();
+        saved_secrets::forget_key();
+
+        let mut locked = PeerConfig::load(phone.0);
+        locked.options.insert("other".to_owned(), "1".to_owned());
+        locked.store(phone.0);
+        assert_eq!(phone.file(), before);
+
+        // Read while locked, and saved when the key is here again: an empty password means "not read".
+        assert!(saved_secrets::set_key(&[1; 32]));
+        locked.options.insert("other".to_owned(), "2".to_owned());
+        locked.store(phone.0);
+        assert_eq!(phone.read(), Phone::all());
+        assert_eq!(
+            PeerConfig::load(phone.0).options.get("other").unwrap(),
+            "2"
+        );
+    }
+
+    #[test]
+    fn saved_secrets_are_not_written_without_the_key() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000003", false, None);
+        assert_eq!(phone.file(), Default::default());
+        assert!(!PeerConfig::has_saved_secrets(phone.0));
+    }
+
+    #[test]
+    fn saved_secrets_of_the_former_way_are_moved_with_the_key() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000004", true, None);
+        assert!(phone.file().0.starts_with("00"), "{:?}", phone.file());
+        // Not used and not touched before the key is here.
+        assert_eq!(phone.read(), (vec![], None));
+        assert!(phone.file().0.starts_with("00"), "{:?}", phone.file());
+
+        assert!(saved_secrets::set_key(&[1; 32]));
+        assert_eq!(PeerConfig::renew_saved_secrets(), 0);
+        assert!(phone.sealed(), "{:?}", phone.file());
+        assert_eq!(phone.read(), Phone::all());
+    }
+
+    #[test]
+    fn saved_secrets_of_the_former_way_are_removed_if_there_can_be_no_key() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000005", true, None);
+        assert_eq!(PeerConfig::renew_saved_secrets(), 1);
+        assert_eq!(phone.file(), Default::default());
+    }
+
+    #[test]
+    fn saved_secrets_of_another_key_are_removed() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000006", false, Some(1));
+        assert!(saved_secrets::set_key(&[2; 32]));
+        assert_eq!(PeerConfig::renew_saved_secrets(), 1);
+        assert_eq!(phone.file(), Default::default());
+    }
+
+    #[test]
+    fn saved_secrets_can_be_forgotten() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000007", false, Some(1));
+        let option = phone.file().1;
+        saved_secrets::forget_key();
+        PeerConfig::forget_saved_password(phone.0).unwrap();
+        assert_eq!(phone.file(), (String::new(), option));
+
+        // With the key: "remember" was unticked in the window of the password.
+        let phone = Phone::new("990000007", false, Some(1));
+        let mut config = PeerConfig::load(phone.0);
+        config.password.clear();
+        config.store(phone.0);
+        assert_eq!(phone.file().0, "");
+        assert_eq!(phone.read().1, Phone::all().1);
+    }
+
+    #[test]
+    fn saved_secrets_control_other_systems_stay_as_they_were() {
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let phone = Phone::new("990000008", true, Some(1));
+        saved_secrets::LIKE_ANDROID.with(|x| x.set(false));
+        assert!(phone.file().0.starts_with("00") && phone.file().1.starts_with("00"));
+        assert_eq!(phone.read(), Phone::all());
     }
 
     #[test]

@@ -261,6 +261,100 @@ fn open_secretbox_payload(data: &[u8], key: &secretbox::Key) -> Result<Vec<u8>, 
     secretbox::open(data, &legacy_nonce, key)
 }
 
+/// Secrets of other computers that a phone keeps: the password, the user and password of Windows,
+/// and the token of a trusted device. They are sealed with a random key of their own. Android keeps
+/// that key behind the fingerprint or the PIN of the phone (SavedSecrets.kt) and hands it over for a
+/// while. Without it nothing is read and nothing is written, and the former way is not used again.
+pub mod saved_secrets {
+    use sodiumoxide::{base64, crypto::secretbox};
+    use std::sync::RwLock;
+
+    const SEALED: &str = "ks1:";
+    static KEY: RwLock<Option<secretbox::Key>> = RwLock::new(None);
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Saved {
+        Nothing,
+        /// The key is not here.
+        Locked,
+        Open(Vec<u8>),
+        /// Kept in the former way, with its key beside it. To be sealed now.
+        Former(Vec<u8>),
+        /// Sealed with a key that is gone.
+        Lost,
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        pub static LIKE_ANDROID: std::cell::Cell<bool> = std::cell::Cell::new(false);
+    }
+
+    pub fn in_use() -> bool {
+        #[cfg(test)]
+        if LIKE_ANDROID.with(|x| x.get()) {
+            return true;
+        }
+        cfg!(target_os = "android")
+    }
+
+    pub fn set_key(key: &[u8]) -> bool {
+        let key = secretbox::Key::from_slice(key);
+        let ok = key.is_some();
+        *KEY.write().unwrap() = key;
+        ok
+    }
+
+    pub fn forget_key() {
+        *KEY.write().unwrap() = None;
+    }
+
+    pub fn is_open() -> bool {
+        KEY.read().unwrap().is_some()
+    }
+
+    pub fn is_sealed(saved: &[u8]) -> bool {
+        saved.starts_with(SEALED.as_bytes())
+    }
+
+    /// None if the key is not here: then nothing may be written.
+    pub fn seal(secret: &[u8]) -> Option<String> {
+        if secret.is_empty() {
+            return Some(String::new());
+        }
+        let key = KEY.read().unwrap();
+        let nonce = secretbox::gen_nonce();
+        let mut sealed = nonce.0.to_vec();
+        sealed.extend(secretbox::seal(secret, &nonce, key.as_ref()?));
+        Some(SEALED.to_owned() + &base64::encode(sealed, base64::Variant::Original))
+    }
+
+    pub fn open(saved: &[u8]) -> Saved {
+        if saved.is_empty() {
+            return Saved::Nothing;
+        }
+        let key = KEY.read().unwrap();
+        let Some(key) = key.as_ref() else {
+            return Saved::Locked;
+        };
+        if !is_sealed(saved) {
+            return match super::decrypt_vec_or_original(saved, "00") {
+                (_, false, _) if super::is_encrypted(saved) => Saved::Lost,
+                (secret, _, _) => Saved::Former(secret),
+            };
+        }
+        open_sealed(&saved[SEALED.len()..], key).map_or(Saved::Lost, Saved::Open)
+    }
+
+    fn open_sealed(sealed: &[u8], key: &secretbox::Key) -> Option<Vec<u8>> {
+        let sealed = base64::decode(sealed, base64::Variant::Original).ok()?;
+        if sealed.len() < secretbox::NONCEBYTES {
+            return None;
+        }
+        let (nonce, sealed) = sealed.split_at(secretbox::NONCEBYTES);
+        secretbox::open(sealed, &secretbox::Nonce::from_slice(nonce)?, key).ok()
+    }
+}
+
 mod test {
 
     #[test]
