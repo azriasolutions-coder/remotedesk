@@ -8440,6 +8440,8 @@ mod test {
         // thrown away before it reaches a rule: a refusal could not be told from "never arrived".
         let kind = if conn.file_transfer.is_some() {
             AuthConnType::FileTransfer
+        } else if conn.terminal {
+            AuthConnType::Terminal
         } else {
             AuthConnType::Remote
         };
@@ -8696,6 +8698,78 @@ mod test {
     #[tokio::test]
     async fn remotedesk_terminal_control_with_a_user_of_windows_behind_the_lock() {
         assert_eq!(answer_to_a_terminal(Some(false), "somebody").await, Ok(()));
+    }
+
+    // A terminal that is already open (RD-20) opens another one, types, changes its size and closes.
+    // There is no terminal behind it here, so each action that gets through is answered with an
+    // error of its own. Returns how many got through, and how often the other side was told why not.
+    async fn ask_a_terminal(
+        screen_open: Option<bool>,
+        windows_user: &'static str,
+    ) -> (usize, usize) {
+        const TEXT: &str = "The computer is locked. Unlock its screen first, or open the terminal \
+            as administrator, with a user and password of Windows.";
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let prepare: Prepare = Box::new(move |conn| {
+            conn.terminal = true;
+            conn.terminal_user_token = Some(TerminalUserToken::SelfUser);
+            conn.lr.os_login = Some(OSLogin {
+                username: windows_user.to_owned(),
+                ..Default::default()
+            })
+            .into();
+            let_in(conn);
+        });
+        let (session, mut controller, _held) = start_session(prepare).await;
+        let action = |set: fn(&mut TerminalAction)| {
+            msg(|m| {
+                let mut action = TerminalAction::new();
+                set(&mut action);
+                m.set_terminal_action(action);
+            })
+        };
+        let requests = [
+            action(|a| a.mut_open().terminal_id = 1),
+            action(|a| a.mut_data().terminal_id = 1),
+            action(|a| a.mut_resize().terminal_id = 1),
+            action(|a| a.mut_close().terminal_id = 1),
+            // Answered in any case, so everything before it was dealt with.
+            msg(|m| m.mut_test_delay().from_client = true),
+        ];
+        for request in &requests {
+            controller.send(request).await.unwrap();
+        }
+        let (mut through, mut told) = (0, 0);
+        loop {
+            let message = next_message(&mut controller).await;
+            if message.has_test_delay() && message.test_delay().from_client {
+                break;
+            }
+            through += message.has_terminal_response() as usize;
+            told += (message.has_message_box() && message.message_box().text == TEXT) as usize;
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        (through, told)
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_no_request_while_the_screen_is_locked() {
+        for screen_open in [Some(false), None] {
+            // Its size and its end are no new commands. Told once, not once for each key.
+            assert_eq!(ask_a_terminal(screen_open, "").await, (2, 1), "{screen_open:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_requests_with_an_open_screen() {
+        assert_eq!(ask_a_terminal(Some(true), "").await, (4, 0));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_requests_with_a_user_of_windows_behind_the_lock() {
+        assert_eq!(ask_a_terminal(Some(false), "somebody").await, (4, 0));
     }
 
     struct Asked {
