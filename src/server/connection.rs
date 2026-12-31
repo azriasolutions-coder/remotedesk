@@ -200,6 +200,8 @@ lazy_static::lazy_static! {
     pub static ref CONTROL_PERMISSIONS_ARRAY: Arc::<Mutex<Vec<(i32, ControlPermissions)>>> = Default::default();
     static ref WAKELOCK_SENDER: Arc::<Mutex<std::sync::mpsc::Sender<(usize, usize)>>> = Arc::new(Mutex::new(start_wakelock_thread()));
     static ref WAKELOCK_KEEP_AWAKE_OPTION: Arc::<Mutex<Option<bool>>> = Default::default();
+    // When a connection last saw a screen saver on this computer, see `is_behind_lock`.
+    static ref SAVER_SEEN: Arc::<Mutex<Option<Instant>>> = Default::default();
 }
 
 #[cfg(feature = "flutter")]
@@ -775,6 +777,7 @@ impl Connection<'_> {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         std::thread::spawn(move || Self::handle_input(_rx_input, tx_cloned));
         let mut second_timer = crate::rustdesk_interval(time::interval(Duration::from_secs(1)));
+        Self::look_for_a_screen_saver();
 
         #[cfg(feature = "unix-file-copy-paste")]
         let rx_clip_holder;
@@ -1267,6 +1270,7 @@ impl Connection<'_> {
                     }
                 }
                 _ = second_timer.tick() => {
+                    Self::look_for_a_screen_saver();
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -2571,7 +2575,11 @@ impl Connection<'_> {
     /// Files and copied text leave this computer only while its screen is open (RD-13): the
     /// password of a connection must not open what the Windows password still keeps closed.
     /// A state that cannot be read counts as locked.
+    /// Windows 11 was seen to call the computer open for a moment between the end of a screen saver
+    /// and the lock, so it counts as locked until a while after a saver was last seen.
     fn is_behind_lock() -> bool {
+        const AFTER_A_SAVER: Duration = Duration::from_secs(3);
+        Self::look_for_a_screen_saver();
         #[cfg(test)]
         let screen_open = test::screen_open();
         #[cfg(all(windows, not(test)))]
@@ -2582,7 +2590,22 @@ impl Connection<'_> {
         if screen_open.is_none() {
             log::warn!("Windows did not say whether this computer is locked, so it counts as locked");
         }
-        screen_open != Some(true)
+        let saver_seen = *SAVER_SEEN.lock().unwrap();
+        screen_open != Some(true) || saver_seen.map_or(false, |t| t.elapsed() < AFTER_A_SAVER)
+    }
+
+    /// Remembers when a screen saver was last seen. Each connection looks when it is opened and then
+    /// once a second.
+    fn look_for_a_screen_saver() {
+        #[cfg(test)]
+        let running = test::screen_saver();
+        #[cfg(all(windows, not(test)))]
+        let running = crate::platform::is_screen_saver_running();
+        #[cfg(all(not(windows), not(test)))]
+        let running = Some(false);
+        if running == Some(true) {
+            *SAVER_SEEN.lock().unwrap() = Some(Instant::now());
+        }
     }
 
     /// With a user and password of Windows. A login after the first one is thrown away, so this is
@@ -8427,6 +8450,7 @@ mod test {
         static HELD: std::cell::RefCell<Option<Held>> = Default::default();
         static LOCKS: std::cell::Cell<usize> = Default::default();
         static SCREEN_OPEN: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(true));
+        static SCREEN_SAVER: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(false));
     }
 
     pub(super) fn count_a_lock() {
@@ -8451,6 +8475,10 @@ mod test {
 
     pub(super) fn screen_open() -> Option<bool> {
         SCREEN_OPEN.with(|x| x.get())
+    }
+
+    pub(super) fn screen_saver() -> Option<bool> {
+        SCREEN_SAVER.with(|x| x.get())
     }
 
     fn let_in(conn: &mut Connection<'_>) {
@@ -8899,6 +8927,60 @@ mod test {
         for name in ["CreateDir", "Rename", "CancelWrite", "CancelRead"] {
             assert!(asked.passed_on.iter().any(|x| x == name), "{name} got lost");
         }
+    }
+
+    fn screen(open: bool, saver: bool) {
+        SCREEN_OPEN.with(|x| x.set(Some(open)));
+        SCREEN_SAVER.with(|x| x.set(Some(saver)));
+    }
+
+    // Windows 11 was seen to call the computer open for a moment between the end of a screen saver
+    // and the lock (RD-23). A file is asked for in just that moment, and once more when it is long
+    // over: without the second one, a refusal that never ends would look right too.
+    async fn refused_at_the_end_of_a_saver(opened_before_it: bool) -> [bool; 2] {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        screen(opened_before_it, !opened_before_it);
+        let (session, mut controller, _held) = start_session(Box::new(let_in_for_files)).await;
+        hbb_common::sleep(0.2).await;
+        if opened_before_it {
+            screen(false, true);
+            // Longer than the time between two looks at the screen.
+            hbb_common::sleep(2.2).await;
+        }
+        screen(true, false);
+        let mut refused = [false; 2];
+        for (k, wait) in [(0, 0.0), (1, 3.5)] {
+            hbb_common::sleep(wait).await;
+            let fetch = file_action(|a| {
+                a.mut_send().id = 12;
+                a.mut_send().path = "/remotedesk-test-nowhere/file".to_owned();
+            });
+            controller.send(&fetch).await.unwrap();
+            // Answered in any case, so everything before it was dealt with.
+            let last = msg(|m| m.mut_test_delay().from_client = true);
+            controller.send(&last).await.unwrap();
+            loop {
+                let message = next_message(&mut controller).await;
+                if message.has_test_delay() && message.test_delay().from_client {
+                    break;
+                }
+                refused[k] |= message.file_response().has_error()
+                    && message.file_response().error().error == LOCKED_TEXT;
+            }
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        refused
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_no_request_at_its_end_when_opened_during_it() {
+        assert_eq!(refused_at_the_end_of_a_saver(false).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_no_request_at_its_end_when_opened_before_it() {
+        assert_eq!(refused_at_the_end_of_a_saver(true).await, [true, false]);
     }
 
     // Two files are fetched one after the other and the screen is locked during the first one.

@@ -1304,8 +1304,8 @@ pub fn is_screen_open() -> Option<bool> {
     )
 }
 
-// In the session of this process.
-fn is_screen_saver_running() -> Option<bool> {
+// In the session of this process. `None` = it cannot be told.
+pub fn is_screen_saver_running() -> Option<bool> {
     const SPI_GETSCREENSAVERRUNNING: UINT = 0x0072;
     let mut running: BOOL = FALSE;
     let ok = unsafe {
