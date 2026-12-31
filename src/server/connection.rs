@@ -8427,6 +8427,7 @@ mod test {
         static HELD: std::cell::RefCell<Option<Held>> = Default::default();
         static LOCKS: std::cell::Cell<usize> = Default::default();
         static SCREEN_OPEN: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(true));
+        static SCREEN_SAVER: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(false));
     }
 
     pub(super) fn count_a_lock() {
@@ -8451,6 +8452,10 @@ mod test {
 
     pub(super) fn screen_open() -> Option<bool> {
         SCREEN_OPEN.with(|x| x.get())
+    }
+
+    pub(super) fn screen_saver() -> Option<bool> {
+        SCREEN_SAVER.with(|x| x.get())
     }
 
     fn let_in(conn: &mut Connection<'_>) {
@@ -8899,6 +8904,60 @@ mod test {
         for name in ["CreateDir", "Rename", "CancelWrite", "CancelRead"] {
             assert!(asked.passed_on.iter().any(|x| x == name), "{name} got lost");
         }
+    }
+
+    fn screen(open: bool, saver: bool) {
+        SCREEN_OPEN.with(|x| x.set(Some(open)));
+        SCREEN_SAVER.with(|x| x.set(Some(saver)));
+    }
+
+    // Windows 11 was seen to call the computer open for a moment between the end of a screen saver
+    // and the lock (RD-23). A file is asked for in just that moment, and once more when it is long
+    // over: without the second one, a refusal that never ends would look right too.
+    async fn refused_at_the_end_of_a_saver(opened_before_it: bool) -> [bool; 2] {
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        screen(opened_before_it, !opened_before_it);
+        let (session, mut controller, _held) = start_session(Box::new(let_in_for_files)).await;
+        hbb_common::sleep(0.2).await;
+        if opened_before_it {
+            screen(false, true);
+            // Longer than the time between two looks at the screen.
+            hbb_common::sleep(2.2).await;
+        }
+        screen(true, false);
+        let mut refused = [false; 2];
+        for (k, wait) in [(0, 0.0), (1, 3.5)] {
+            hbb_common::sleep(wait).await;
+            let fetch = file_action(|a| {
+                a.mut_send().id = 12;
+                a.mut_send().path = "/remotedesk-test-nowhere/file".to_owned();
+            });
+            controller.send(&fetch).await.unwrap();
+            // Answered in any case, so everything before it was dealt with.
+            let last = msg(|m| m.mut_test_delay().from_client = true);
+            controller.send(&last).await.unwrap();
+            loop {
+                let message = next_message(&mut controller).await;
+                if message.has_test_delay() && message.test_delay().from_client {
+                    break;
+                }
+                refused[k] |= message.file_response().has_error()
+                    && message.file_response().error().error == LOCKED_TEXT;
+            }
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        refused
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_no_request_at_its_end_when_opened_during_it() {
+        assert_eq!(refused_at_the_end_of_a_saver(false).await, [true, false]);
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_no_request_at_its_end_when_opened_before_it() {
+        assert_eq!(refused_at_the_end_of_a_saver(true).await, [true, false]);
     }
 
     // Two files are fetched one after the other and the screen is locked during the first one.
