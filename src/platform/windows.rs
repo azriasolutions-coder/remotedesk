@@ -1292,10 +1292,31 @@ pub fn is_logon_screen() -> bool {
         || is_session_locked_flag(session_id) == Some(true)
 }
 
-// `None` = it cannot be told. A computer where nobody is signed in is not open either.
+// `None` = it cannot be told. A computer where nobody is signed in is not open either, and neither is
+// one with a running screen saver: Windows calls it unlocked until somebody wakes it, and only then
+// asks for the password.
 pub fn is_screen_open() -> Option<bool> {
     let session_id = get_current_process_session_id()?;
-    Some(!is_session_prelogin(session_id)? && !is_session_locked_flag(session_id)?)
+    Some(
+        !is_session_prelogin(session_id)?
+            && !is_session_locked_flag(session_id)?
+            && !is_screen_saver_running()?,
+    )
+}
+
+// In the session of this process.
+fn is_screen_saver_running() -> Option<bool> {
+    const SPI_GETSCREENSAVERRUNNING: UINT = 0x0072;
+    let mut running: BOOL = FALSE;
+    let ok = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENSAVERRUNNING,
+            0,
+            &mut running as *mut BOOL as _,
+            0,
+        )
+    };
+    (ok != FALSE).then(|| running != FALSE)
 }
 
 fn is_session_prelogin(session_id: u32) -> Option<bool> {
