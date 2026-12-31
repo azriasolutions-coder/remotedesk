@@ -1,0 +1,137 @@
+# TEST ONLY, branch test/windows-installer. The phone keeps the password of a computer behind its own lock (branch phone-9). Publishes nothing.
+name: TEST saved passwords on the phone
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  PHONE: "f38e305811fd7a64e9421aca041140d71f18d837" # branch phone-9
+  GLUE: "ba7dab100cfde9ef3c359eb6d3a7d7de9a0e31f0" # the commit that puts the sealing to use. Without it the tests must fail
+  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # the Windows file
+  STORE_APK_RUN: "52377835044"
+  GH_TOKEN: ${{ github.token }}
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+  RD_HOST: rs.remotedesk.co.il
+  RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
+jobs:
+  seal:
+    if: contains(github.event.head_commit.message, '[keep]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { RUN: "cargo test --locked -p hbb_common --lib" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: "${{ env.PHONE }}", fetch-depth: 20 }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: test-branch, sparse-checkout: .github }
+      - run: sudo apt-get -y update > /dev/null && sudo apt-get install -y clang libclang-dev > /dev/null
+      - name: gate, the storage of the settings compiles
+        run: |
+          $RUN --no-run > compile.txt 2>&1 || { grep -A14 -E "^error" compile.txt | head -150; tail -5 compile.txt; exit 1; }
+          tail -3 compile.txt
+      - name: gate, the secrets are sealed, moved, kept and removed as they should
+        id: gate
+        run: |
+          $RUN -- saved_secrets > now.txt 2>&1 || true; tail -40 now.txt; python3 test-branch/.github/rdtest/expect.py now.txt 8
+      - name: without the commit that uses it, four must fail and the others must pass
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          git show $GLUE | git apply -R && git diff --stat; $RUN -- saved_secrets > red.txt 2>&1 || true; grep -E "^test |panicked|^error" red.txt || true; git checkout -q -- src libs
+          python3 test-branch/.github/rdtest/expect.py red.txt 8 "saved_secrets_(are_|stay_|of_the_former_way_are_moved)"
+      - name: nothing else in the settings changed its behaviour
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          $RUN -- config:: --test-threads=1 > all.txt 2>&1 || true; tail -15 all.txt; grep -E "^test .*FAILED" all.txt > after.txt || true
+          git checkout -q ${{ env.SOURCE }} -- libs src; $RUN -- config:: --test-threads=1 > base.txt 2>&1 || true; grep -E "^test .*FAILED" base.txt > before.txt || true; git checkout -q ${{ env.PHONE }} -- libs src
+          grep -q "^test result" all.txt && grep -q "^test result" base.txt; echo "failed before the change:"; cat before.txt; echo "failed after:"; cat after.txt; diff <(sort before.txt) <(sort after.txt)
+  pages:
+    if: contains(github.event.head_commit.message, '[keep]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: "${{ env.PHONE }}" }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with: { channel: stable, flutter-version: "3.24.5" }
+      - run: |
+          (cd "$(dirname "$(dirname "$(which flutter)")")" && git apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff")
+          cd flutter && flutter pub get --enforce-lockfile | tail -3
+      - name: gate, the pages of the app have no error
+        run: |
+          gh run download 52698946849 -R $GITHUB_REPOSITORY -n bridge-artifact -D . && ls flutter/lib/generated_bridge.dart
+          cd flutter && dart analyze lib/common.dart lib/common/widgets/dialog.dart lib/mobile/pages/remote_page.dart lib/mobile/pages/home_page.dart 2>&1 | tee ../analyze.txt || true
+          grep -qE "issues? found" ../analyze.txt && ! grep -E "^ *error " ../analyze.txt
+  file:
+    if: contains(github.event.head_commit.message, '[keep]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs: { win: "${{ steps.w.outputs.run }}", sum: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - id: p
+        run: MINUTES=100 bash .github/rdtest/built.sh remotedesk-android.yml "$PHONE" remotedesk-1.5.5-aarch64-apk && mv built built-phone
+      - id: w
+        run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+  computer:
+    needs: file
+    runs-on: windows-2022
+    timeout-minutes: 100
+    env: { WHO: keep, BUILD_RUN: "${{ needs.file.outputs.win }}", FILE: "${{ needs.file.outputs.sum }}" }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
+      - run: python .github/rdtest/alone.py prepare
+      - run: python .github/rdtest/alone.py seal
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: creds-keep, path: creds, retention-days: 1 }
+      - run: python .github/rdtest/alone.py hold
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: evidence-computer-keep, path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+  phone:
+    needs: file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - run: |
+          python3 -m venv ~/v && ~/v/bin/pip install -q pynacl pillow && echo "$HOME/v/bin" >> $GITHUB_PATH
+          gh run download $STORE_APK_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D old && gh run download ${{ needs.file.outputs.apk }} -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D built && sha256sum old/* built/*
+          echo "$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin" | tr ':' '\n' >> $GITHUB_PATH
+      - name: phone emulator (uses the licences already accepted in the runner image, accepts none)
+        run: |
+          sudo chmod 666 /dev/kvm
+          sdkmanager "emulator" "system-images;android-34;google_apis;x86_64" < /dev/null > sdk.log 2>&1 || { tail -20 sdk.log; exit 1; }
+          mkdir -p "$HOME/.android/avd"; export ANDROID_AVD_HOME="$HOME/.android/avd"
+          echo no | avdmanager create avd -n p -k "system-images;android-34;google_apis;x86_64" -d pixel_5 --force
+          printf 'hw.lcd.width=1080\nhw.lcd.height=2400\nhw.lcd.density=420\nhw.ramSize=4096\n' >> ~/.android/avd/p.avd/config.ini
+          nohup emulator -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emu.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey('keep')"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: pub-keep, path: pub/keep, retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-keep','creds',1500) else 1)"
+      - run: python .github/rdtest/phone_keep.py
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: done-keep, path: done, retention-days: 1 }
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: evidence-phone-keep, path: out, retention-days: 7 }
+      - name: red if any line failed
+        if: always()
+        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt

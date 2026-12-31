@@ -10,7 +10,8 @@ env:
   # branch build-9. The job "build" waits for its Windows file and hands on the run and the SHA-256: the tests stop if another file arrives
   SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a"
   FINAL: "1"
-  APK_RUN: "52377835044"
+  PHONE: "f38e305811fd7a64e9421aca041140d71f18d837" # branch phone-9. The phone test waits for its build
+  APK_FIXED: "1"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -20,16 +21,23 @@ jobs:
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
+    outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
     defaults: { run: { shell: bash } }
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - id: p
+        if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]')
+        run: MINUTES=100 bash .github/rdtest/built.sh remotedesk-android.yml "$PHONE" remotedesk-1.5.5-aarch64-apk
       - id: w
         run: |
           for i in $(seq 140); do
-            u=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/next.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
-            g=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$u/jobs" --jq '[.jobs[] | select(.name == "connection") | .steps[]? | select(.name | startswith("gate")) | .conclusion // "waiting"] | join(" ")')
+            u=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/next.yml/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id // empty' 2>/dev/null) || u=""
+            # 31.12: GitHub had not listed that run yet, the question went out without a number, the answer was 404 and every test was skipped
+            if [ -z "$u" ]; then echo "$(date -u +%T) the run with the compile step is not listed yet"; sleep 60; continue; fi
+            g=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$u/jobs" --jq '[.jobs[] | select(.name == "connection") | .steps[]? | select(.name | startswith("gate")) | .conclusion // "waiting"] | join(" ")' 2>/dev/null) || g="no answer"
             case "$g" in *failure*|*cancelled*|*skipped*) echo "the new code does not compile or fails its unit tests: $g"; exit 1;; esac
-            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/remotedesk-windows.yml/runs?head_sha=$SOURCE&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"'); echo "$(date -u +%T) gate: $g, build: $r"
+            r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/remotedesk-windows.yml/runs?head_sha=$SOURCE&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"' 2>/dev/null) || r="no answer"; echo "$(date -u +%T) gate: $g, build: $r"
             case "$r" in
               *" completed success") break;;
               *" completed "*) echo "the build failed"; exit 1;;
@@ -150,7 +158,7 @@ jobs:
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: |
           python3 -m venv ~/v && ~/v/bin/pip install -q pynacl pillow && echo "$HOME/v/bin" >> $GITHUB_PATH
-          gh run download $APK_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D apk && sha256sum apk/*
+          gh run download ${{ needs.build.outputs.apk }} -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-aarch64-apk -D apk && sha256sum apk/*
           echo "$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin" | tr ':' '\n' >> $GITHUB_PATH
       - run: bash .github/rdtest/word-keyboard/build.sh words
       - name: phone emulator (uses the licences already accepted in the runner image, accepts none)
