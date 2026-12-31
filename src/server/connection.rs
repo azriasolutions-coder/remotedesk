@@ -2023,8 +2023,7 @@ impl Connection<'_> {
             return false;
         }
         // One that signed in to Windows itself was checked above and needs no open screen.
-        let signed_in = !self.lr.os_login.username.trim().is_empty();
-        if self.terminal && !signed_in && Self::is_behind_lock() {
+        if self.terminal && !self.terminal_signed_in() && Self::is_behind_lock() {
             log::warn!("Connection for a terminal refused: this computer is locked");
             self.send_login_error_before_close(crate::common::TERMINAL_BEHIND_LOCK)
                 .await;
@@ -2583,6 +2582,12 @@ impl Connection<'_> {
         screen_open != Some(true)
     }
 
+    /// With a user and password of Windows. A login after the first one is thrown away, so this is
+    /// the user that was checked.
+    fn terminal_signed_in(&self) -> bool {
+        !self.lr.os_login.username.trim().is_empty()
+    }
+
     /// Says it in a window of the other side, once for a series of requests.
     async fn tell_it_is_locked(&mut self) {
         const PAUSE: Duration = Duration::from_secs(3);
@@ -2590,12 +2595,17 @@ impl Connection<'_> {
             return;
         }
         self.told_locked = Some(Instant::now());
-        log::warn!("Request for files refused: this computer is locked");
+        let (what, title, text) = if self.terminal {
+            ("a terminal", "Terminal", crate::common::TERMINAL_BEHIND_LOCK)
+        } else {
+            ("files", "Transfer file", crate::common::FILES_BEHIND_LOCK)
+        };
+        log::warn!("Request for {} refused: this computer is locked", what);
         let mut msg_out = Message::new();
         msg_out.set_message_box(MessageBox {
             msgtype: "custom-nook-nocancel-hasclose".to_owned(),
-            title: "Transfer file".to_owned(),
-            text: crate::common::FILES_BEHIND_LOCK.to_owned(),
+            title: title.to_owned(),
+            text: text.to_owned(),
             ..Default::default()
         });
         self.send(msg_out).await;
@@ -6666,6 +6676,14 @@ impl Connection<'_> {
             // unreachable, but keep it for safety
             bail!("Terminal user token is not set.");
         };
+        // A command that runs may go on, as a running copy may. Nothing new behind the lock (RD-20).
+        if (action.has_open() || action.has_data())
+            && !self.terminal_signed_in()
+            && Self::is_behind_lock()
+        {
+            self.tell_it_is_locked().await;
+            return Ok(());
+        }
         let mut proxy = terminal_service::TerminalServiceProxy::new(
             self.terminal_service_id.clone(),
             Some(self.terminal_persistent),
