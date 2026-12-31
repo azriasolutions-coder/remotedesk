@@ -3,7 +3,7 @@ import sys; STEP = sys.argv.pop(1)
 from win_lib import *
 import base64, hashlib, hmac, json, struct
 from PIL import ImageChops
-LOCKED = "The computer is locked. Unlock its screen first"; ASK = "Verification code"; LINE = []
+LOCKED = "The computer is locked. Unlock its screen first"; ASK = "Verification code"; LINE = []; GUESS = []
 def code(shift=0):
     h = hmac.new(base64.b32decode(D["totp"]), struct.pack(">Q", int(time.time()) // 30 + shift), hashlib.sha1).digest(); o = h[19] & 15; return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 10 ** 6)
 def wrong_code():
@@ -65,7 +65,14 @@ def alone():
     print("quiet from", time.strftime("%H:%M:%S"), flush=True); time.sleep(1200); a = enter(); shot("after-quiet"); result("20 minutes without any connection, nobody signed in: reachable at the first try", a == "accepted", a)
     centre(); time.sleep(900); shot("after-standing-still"); s = answer(8); x = grab(); keyboard.send_keys("{SPACE}"); time.sleep(6); keyboard.send_keys("a"); time.sleep(4); y = grab(); shot("after-standing-still-key"); result("a window that stood still for 15 minutes is still alive: the picture answers to a key", s == "accepted" and ImageChops.difference(x, y).getbbox() is not None, s)
     a = enter(trust=True); b = enter(); asked = LINE[-1][4]; shot("trusted"); result("this computer was trusted: afterwards the password is enough", a == "accepted" and b == "accepted" and not asked, "%s, then %s, code asked: %s" % (a, b, asked))
-    a = enter("wrong-" + D["pw"][:4]); result("trusted, but a wrong password: refused", a == "wrong", a)
+    a = enter("wrong-" + D["pw"][:4]); result("trusted, but a wrong password: refused", a == "wrong", a); GUESS.append(guess())
+def guess():
+    # somebody who only knows the ID tries passwords while nobody is at the computer. The service log on the other side is the judge
+    n, said, t = 0, [], time.time(); a = first_try("Bad0x")
+    while time.time() - t < 1080 and a != "total":
+        if a == "wrong": n += 1; a = next_try("Bad%dx" % n); continue
+        said.append(a); print(time.strftime("%H:%M:%S"), "tried", n, a, flush=True); time.sleep(20); a = first_try("Bad%dx" % n)
+    shot("guessed"); b = enter(); shot("guessed-then-right"); result("guessing passwords, nobody signed in (information, the service log decides)", None, "%d wrong, then: %s, last: %s, the right password after it: %s" % (n, sorted(set(said)), a, b)); json.dump({"wrong": n, "right after": b, "from": t}, open("out/guessed.json", "w")); return n, b
 def out():
     # is the other machine still there once its last user has gone? Only its own report can say so. Without a report nothing is said about our program
     t, good, seen = time.time(), None, []; time.sleep(60)
@@ -79,4 +86,4 @@ def out():
     if good or late: result("STAND-IN for a start, every user signed out: reachable with password and code", bool(good), "after %ss, reports of the other computer: %s" % (good, seen))
     else: result("every user signed out: cannot be tested here", None, "the test machine sent no report after its last user had gone, so it is not known whether it was still there")
 {"a": before, "b": out if WHO.startswith("out") else alone}[STEP](); kill()
-os.makedirs("done", exist_ok=True); json.dump(LINE, open("done/timeline.json", "w")); json.dump(LINE, open("out/timeline.json", "w")); print("failed checks:", FAILED)
+os.makedirs("done", exist_ok=True); json.dump(LINE, open("done/timeline.json", "w")); json.dump(GUESS, open("done/guess.json", "w")); json.dump(LINE, open("out/timeline.json", "w")); print("failed checks:", FAILED)

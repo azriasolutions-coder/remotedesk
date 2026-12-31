@@ -58,7 +58,7 @@ def leave_alone():
         time.sleep(120); mark("signing out"); print(sh("logoff %d" % s[0][0])); s, n = until(nobody_at_the_screen, 90); mark("signed out"); result("the user signed out while the other computer was connected: our program moved to the sign-in page by itself", bool(s), "%s after %ss" % (s, n)); time.sleep(200)
     old = service(); mark("ended by force"); print(sh("taskkill /F /IM RemoteDesk.exe")); s, n = until(lambda s: service().startswith("Running") and nobody_at_the_screen(s), 180); mark("service again"); result("all our processes ended by force with nobody signed in: Windows started the service again", bool(s), "%s, after %ss: %s" % (old, n, s)); time.sleep(200)
     mark("network away"); net(False); time.sleep(90); net(True); mark("network back"); t, last, asked, bad = time.time(), None, 0, []
-    while time.time() - t < 60 * 75:
+    while time.time() - t < 60 * 100:
         s = state()
         if s != last: last = s; print(time.strftime("%H:%M:%S"), s, flush=True)
         if not service().startswith("Running"): bad.append(time.strftime("%H:%M:%S"))
@@ -66,7 +66,7 @@ def leave_alone():
             asked = time.time()
             if "done-" + WHO in artifacts(): break
         time.sleep(15)
-    result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state())); compare()
+    result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state())); compare(); guesses()
     log = host_log_of(); keep = json.load(open("creds.json"))["id"]; open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("session|launch|login|error|desktop|regist|refused|closed|2fa", l, re.I))[-90000:].replace(keep, "<id>"))
 def compare():
     # the times of both computers together: when could the other computer really use this one again
@@ -76,6 +76,10 @@ def compare():
     for name, text in (("network there", "STAND-IN for a start: reachable once the network was there"), ("signed out", "reachable after the user signed out"), ("service again", "reachable after the service had ended by force"), ("network back", "reachable after the network was away for 90 seconds")):
         g = [x for x in seen(at.get(name, 9e12)) if x[2] == "accepted"]; s = g and round(g[0][1] - at[name]); result(text, bool(g) and s <= 150, "accepted %s s later, with the two-factor code" % s if g else "never, or the step did not happen")
     if "network away" in at: x = seen(at["network away"] + 3, at["network back"]); result("control: without the network it was not reachable", bool(x) and all(y[2] != "accepted" for y in x), x)
+def guesses():
+    # 7 wrong ones in a minute and 31 in total is what the code says. More than that must not get as far as the password
+    log = host_log_of(); g = json.load(open("done/guess.json")) if os.path.exists("done/guess.json") else []; wrong, minute, total = (log.count("Login refused: " + x) for x in ("wrong password", "too many wrong attempts in this minute", "too many wrong attempts in total"))
+    result("guessing passwords with nobody signed in is stopped, for a minute and then for good", bool(g) and minute > 0 and total > 0 and wrong <= 31 + 8, "service log: %d wrong, %d stopped for the minute, %d stopped for good" % (wrong, minute, total)); result("after that even the right password does not get in", bool(g) and g[0][1] not in ("accepted", "code"), g)
 def sign_everybody_out():
     # the whole computer without any user. The agent of the test machine lives in the session of its user and ends with it, so a task of the system does the work and reports by itself
     import shutil
