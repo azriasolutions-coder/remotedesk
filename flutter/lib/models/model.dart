@@ -119,6 +119,7 @@ class FfiModel with ChangeNotifier {
   bool _touchMode = false;
   late VirtualMouseMode virtualMouseMode;
   Timer? _timer;
+  bool _openingSavedSecrets = false;
   Timer? _restartReconnectDelayTimer;
   var _reconnects = 1;
   DateTime? _offlineReconnectStartTime;
@@ -936,7 +937,7 @@ class FfiModel with ChangeNotifier {
       if (_restartReconnectDelayTimer == null) {
         parent.target?.inputModel.setRelativeMouseMode(false);
         _cancelPendingMonitorRestore();
-        bind.sessionReconnect(sessionId: sessionId, forceRelay: false);
+        _sessionReconnect(sessionId, false);
         clearPermissions();
         // Retry once more after the silent window so restart reconnect attempts
         // are spaced by the empirical short cadence instead of only updating UI.
@@ -1116,12 +1117,25 @@ class FfiModel with ChangeNotifier {
     _pendingRestoreTimer = null;
   }
 
+  /// Android: some minutes after the app was left, the saved password and the trust of this phone are
+  /// closed. Without the finger the other computer would ask for a code now, and nobody would know why.
+  Future<void> _sessionReconnect(SessionID sessionId, bool forceRelay) async {
+    if (isAndroid) {
+      if (_openingSavedSecrets) return;
+      _openingSavedSecrets = true;
+      await openSavedSecrets(id: parent.target?.id ?? '');
+      _openingSavedSecrets = false;
+      if (parent.target?.closed ?? true) return;
+    }
+    bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+  }
+
   void reconnect(OverlayDialogManager dialogManager, SessionID sessionId,
       bool forceRelay) {
     // Disable relative mouse mode before reconnecting to ensure cursor is released.
     parent.target?.inputModel.setRelativeMouseMode(false);
     _cancelPendingMonitorRestore();
-    bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+    _sessionReconnect(sessionId, forceRelay);
     clearPermissions();
     dialogManager.dismissAll();
     dialogManager.showLoading(translate('Connecting...'),

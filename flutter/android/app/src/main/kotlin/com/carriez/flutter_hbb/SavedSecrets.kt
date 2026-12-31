@@ -55,6 +55,8 @@ class SavedSecrets(private val activity: Activity) {
     private val close = Runnable { forget() }
     private var waiting: MethodChannel.Result? = null
     private var open = false
+    private var away = false
+    private var held: Runnable? = null
     private var leftAt = 0L
 
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
@@ -63,12 +65,20 @@ class SavedSecrets(private val activity: Activity) {
         val save = call.argument<Boolean>("save") ?: false
         when {
             waiting != null -> answer(result, "cancelled")
-            open -> answer(result, "open")
             !save && !FFI.hasSavedSecrets(id) -> answer(result, "none")
-            !keyguard.isDeviceSecure -> answer(result, "no_screen_lock", FFI.setSavedSecretsKey(ByteArray(0)))
+            // The key went with the screen lock and there can be no other one, so all that was saved goes too.
+            !keyguard.isDeviceSecure -> {
+                forget()
+                answer(result, "no_screen_lock", FFI.removeSavedSecrets())
+            }
+            open -> answer(result, "open")
             else -> {
                 waiting = result
-                ask(call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                val question = Runnable {
+                    ask(call.argument<String>("title") ?: "", call.argument<String>("text") ?: "")
+                }
+                // A connection that comes back while nobody sees the app: it waits until somebody can answer.
+                if (away) held = question else question.run()
             }
         }
         return true
@@ -207,6 +217,7 @@ class SavedSecrets(private val activity: Activity) {
 
     /** The app is not seen any more. After a while the key is gone, and the next connection asks again. */
     fun left() {
+        away = true
         leftAt = SystemClock.elapsedRealtime()
         handler.postDelayed(close, AWAY_MS)
     }
@@ -214,10 +225,15 @@ class SavedSecrets(private val activity: Activity) {
     fun back() {
         handler.removeCallbacks(close)
         if (open && SystemClock.elapsedRealtime() - leftAt >= AWAY_MS) forget()
+        away = false
+        // Not before the app is really in front, or Android refuses to ask.
+        held?.let { handler.post(it) }
+        held = null
     }
 
     fun gone() {
         handler.removeCallbacks(close)
+        held = null
         done("cancelled")
         forget()
     }

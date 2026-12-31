@@ -2619,12 +2619,14 @@ Future<bool> openSavedSecrets({String id = '', bool save = false}) async {
   } catch (e) {
     debugPrint('open_saved_secrets: $e');
   }
-  if (lost > 0) {
+  if (state == 'no_screen_lock') {
+    savedSecretsProblem = lost > 0
+        ? 'saved-secrets-no-screen-lock-lost-tip'
+        : 'saved-secrets-no-screen-lock-tip';
+  } else if (lost > 0) {
     savedSecretsProblem = 'saved-secrets-lost-tip';
   } else if (state == 'cancelled') {
     savedSecretsProblem = 'saved-secrets-cancelled-tip';
-  } else if (state == 'no_screen_lock') {
-    savedSecretsProblem = 'saved-secrets-no-screen-lock-tip';
   } else if (state == 'failed') {
     savedSecretsProblem = 'saved-secrets-failed-tip';
   }

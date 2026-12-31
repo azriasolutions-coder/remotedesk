@@ -1970,7 +1970,8 @@ impl PeerConfig {
             .map_or(false, |v| saved_secrets::is_sealed(&v))
     }
 
-    /// Android, once the key is here or cannot be had: every saved secret is sealed, or it is removed.
+    /// Android, once the key is here or could not be had: what is still kept in the former way is sealed,
+    /// or it is removed. What is sealed already stays, unless the key of today cannot open it.
     /// Returns how many computers lost their saved password by that.
     pub fn renew_saved_secrets() -> usize {
         let has_password = |id: &str| Self::has_saved_password(id);
@@ -1980,7 +1981,7 @@ impl PeerConfig {
             if saved_secrets::is_open() {
                 Self::load(&id);
             }
-            if let Err(err) = Self::remove_former_secrets(&id) {
+            if let Err(err) = Self::remove_secrets(&id, false) {
                 log::error!("Failed to clean the saved secrets of '{}': {}", id, err);
             }
             if before && !has_password(&id) {
@@ -1990,22 +1991,39 @@ impl PeerConfig {
         lost
     }
 
-    fn remove_former_secrets(id: &str) -> crate::ResultType<()> {
+    /// Android, only for a phone without a screen lock: the key went with the lock, and there can be no
+    /// other one. Everything that was saved is removed, sealed or not. Returns on how many computers.
+    /// Not for a fault of Android Keystore, which may pass: then what is sealed stays.
+    pub fn remove_saved_secrets() -> usize {
+        let mut removed = 0;
+        for (id, _, _) in Self::get_vec_id_modified_time_path(&None) {
+            match Self::remove_secrets(&id, true) {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(err) => log::error!("Failed to remove the saved secrets of '{}': {}", id, err),
+            }
+        }
+        removed
+    }
+
+    // Those of the former way, or all of them. True if there was something to remove.
+    fn remove_secrets(id: &str, all: bool) -> crate::ResultType<bool> {
         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
         let mut config: Self = try_load_path(Self::path(id))?;
-        let former = |v: &[u8]| !v.is_empty() && !saved_secrets::is_sealed(v);
+        let to_remove = |v: &[u8]| !v.is_empty() && (all || !saved_secrets::is_sealed(v));
         let mut changed = false;
-        if former(&config.password) {
+        if to_remove(&config.password) {
             config.password.clear();
             changed = true;
         }
         for opt in SECRET_OPTIONS {
-            if config.options.get(opt).map_or(false, |v| former(v.as_bytes())) {
+            if config.options.get(opt).map_or(false, |v| to_remove(v.as_bytes())) {
                 config.options.remove(opt);
                 changed = true;
             }
         }
-        if !config.trusted_device_v2.is_empty() && !Self::token_is_sealed(&config.trusted_device_v2)
+        if !config.trusted_device_v2.is_empty()
+            && (all || !Self::token_is_sealed(&config.trusted_device_v2))
         {
             config.trusted_device_v2.clear();
             changed = true;
@@ -2014,7 +2032,7 @@ impl PeerConfig {
             store_path(Self::path(id), config)?;
             NEW_STORED_PEER_CONFIG.lock().unwrap().insert(id.to_owned());
         }
-        Ok(())
+        Ok(changed)
     }
 
     /// Looks at the file only, so that it can also be answered while the secrets are locked.
@@ -4055,7 +4073,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_are_read_only_with_the_key() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000001", false, Some(1));
         assert!(phone.sealed(), "{:?}", phone.file());
         assert_eq!(phone.read(), Phone::all());
@@ -4068,7 +4086,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_stay_when_something_else_is_saved_while_they_are_locked() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000002", false, Some(1));
         let before = phone.file();
         saved_secrets::forget_key();
@@ -4091,7 +4109,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_are_not_written_without_the_key() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000003", false, None);
         assert_eq!(phone.file(), Default::default());
         assert!(!PeerConfig::has_saved_secrets(phone.0));
@@ -4099,7 +4117,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_of_the_former_way_are_moved_with_the_key() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000004", true, None);
         assert!(phone.file().0.starts_with("00"), "{:?}", phone.file());
         // Not used and not touched before the key is here.
@@ -4114,15 +4132,36 @@ mod tests {
 
     #[test]
     fn saved_secrets_of_the_former_way_are_removed_if_there_can_be_no_key() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000005", true, None);
         assert_eq!(PeerConfig::renew_saved_secrets(), 1);
         assert_eq!(phone.file(), Default::default());
     }
 
     #[test]
+    fn saved_secrets_are_all_removed_only_without_a_screen_lock() {
+        let _guard = CONFIG_STATE_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let phone = Phone::new("990000009", false, Some(1));
+        let before = phone.file();
+        assert!(phone.sealed(), "{:?}", before);
+
+        // Android Keystore gave no key this time: what is sealed waits for the next time.
+        saved_secrets::forget_key();
+        assert_eq!(PeerConfig::renew_saved_secrets(), 0);
+        assert_eq!(phone.file(), before);
+
+        // No screen lock: the key is gone for good.
+        assert_eq!(PeerConfig::remove_saved_secrets(), 1);
+        assert_eq!(phone.file(), Default::default());
+        assert!(!PeerConfig::has_saved_secrets(phone.0));
+        assert_eq!(PeerConfig::remove_saved_secrets(), 0);
+    }
+
+    #[test]
     fn saved_secrets_of_another_key_are_removed() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000006", false, Some(1));
         assert!(saved_secrets::set_key(&[2; 32]));
         assert_eq!(PeerConfig::renew_saved_secrets(), 1);
@@ -4131,7 +4170,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_can_be_forgotten() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000007", false, Some(1));
         let option = phone.file().1;
         saved_secrets::forget_key();
@@ -4149,7 +4188,7 @@ mod tests {
 
     #[test]
     fn saved_secrets_control_other_systems_stay_as_they_were() {
-        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap();
+        let _guard = CONFIG_STATE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let phone = Phone::new("990000008", true, Some(1));
         saved_secrets::LIKE_ANDROID.with(|x| x.set(false));
         assert!(phone.file().0.starts_with("00") && phone.file().1.starts_with("00"));

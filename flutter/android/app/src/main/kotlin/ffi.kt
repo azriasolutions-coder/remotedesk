@@ -19,6 +19,7 @@ object FFI {
     external fun startService()
     external fun setSavedSecretsKey(key: ByteArray): Int
     external fun forgetSavedSecretsKey()
+    external fun removeSavedSecrets(): Int
     external fun hasSavedSecrets(id: String): Boolean
     external fun onVideoFrameUpdate(buf: ByteBuffer)
     external fun onAudioFrameUpdate(buf: ByteBuffer)

@@ -3107,7 +3107,7 @@ pub mod server_side {
 
     /// The key of the saved secrets, after the fingerprint or the PIN of the phone (SavedSecrets.kt).
     /// Returns how many computers lost their saved password, or -1 if this is no key. An empty key
-    /// says that there can be none: whatever is still kept in the former way is removed then.
+    /// says that it could not be had: what is still kept in the former way is removed, what is sealed stays.
     #[no_mangle]
     pub unsafe extern "system" fn Java_ffi_FFI_setSavedSecretsKey(
         env: JNIEnv,
@@ -3126,6 +3126,15 @@ pub mod server_side {
         } else {
             -1
         }
+    }
+
+    /// Only for a phone without a screen lock. Returns on how many computers something was removed.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_removeSavedSecrets(
+        _env: JNIEnv,
+        _class: JClass,
+    ) -> jint {
+        config::PeerConfig::remove_saved_secrets() as jint
     }
 
     #[no_mangle]
