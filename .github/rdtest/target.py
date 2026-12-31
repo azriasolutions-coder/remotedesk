@@ -25,13 +25,19 @@ def moving(e): last["moving"] = time.time() + 60; m.place(relx=.3, rely=.02, rel
 def copy_file(e):
     p = glob.glob(os.path.expanduser("~/rd-clip-*.bin"))[0]; last["files"] = time.time() + 150
     subprocess.Popen(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Path '%s'" % p], creationflags=0x08000000); log("file copied", os.path.basename(p))
-def saver(e):
+def start_saver(): U.PostMessageW(U.GetAncestor(r.winfo_id(), 2), 0x112, 0xF140, 0); log("saver", "asked to start")
+def saver(e, wait=25000):
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\Desktop", 0, winreg.KEY_SET_VALUE) as k:
         for n_, v in (("ScreenSaveActive", "1"), ("ScreenSaverIsSecure", "1"), ("ScreenSaveTimeOut", "600"), ("SCRNSAVE.EXE", r"C:\Windows\System32\scrnsave.scr")): winreg.SetValueEx(k, n_, 0, winreg.REG_SZ, v)
     done = [U.SystemParametersInfoW(a, v, None, 3) for a, v in ((0x77, 1), (0x0F, 600), (0x11, 1))]; log("saver", "set %s" % done)
-    r.after(25000, lambda: (U.PostMessageW(U.GetAncestor(r.winfo_id(), 2), 0x112, 0xF140, 0), log("saver", "asked to start")))
-r.bind_all("<F5>", moving); r.bind_all("<F6>", copy_file); r.bind_all("<F1>", saver)
+    r.after(wait, start_saver)
+def watch():
+    # the pair "saver": it starts as soon as the first part of the long file is here
+    p = glob.glob(os.path.expanduser("~/rd-long-*"))
+    if p: log("long", max(os.path.getsize(q) for q in p)); saver(None, 1)
+    else: r.after(100, watch)
+r.bind_all("<F5>", moving); r.bind_all("<F6>", copy_file); r.bind_all("<F1>", lambda e: saver(e, 12000 if SAVER_ else 25000)); SAVER_ = (os.environ.get("WHO") or "").startswith("saver")
 def session():
     # what Windows itself says: is this session locked (the same question our program asks), and does a screen saver run
     W = ctypes.WinDLL("wtsapi32"); p, n_, b_ = ctypes.c_void_p(), wintypes.DWORD(), wintypes.BOOL()
@@ -72,7 +78,7 @@ def poll():
     held = [n for n, v in (("Shift", 0x10), ("Ctrl", 0x11), ("Alt", 0x12), ("Win", 0x5B)) if U.GetAsyncKeyState(v) & 0x8000]
     if held != last["held"]: last["held"] = held; log("held", held)
     if not own and os.environ.get("WHO") == "android" and time.time() - last["since"] > 6: last["since"] = time.time(); r.lift(); x.focus_force(); log("front", "taken back")
-    if (os.environ.get("WHO") or "").startswith("points"):
+    if (os.environ.get("WHO") or "").startswith(("points", "saver")):
         f = sorted(os.path.basename(q) for q in glob.glob(os.path.expanduser("~/rd-keep*")) + glob.glob(os.path.expanduser("~/rd-aft*")))
         if f != last.get("home"): last["home"] = f; log("home", f)
         w = session()
@@ -86,4 +92,4 @@ def poll():
         try: r.clipboard_clear(); r.clipboard_append("copied behind the lock %d" % now_); r.update(); log("copied", "copied behind the lock %d" % now_)
         except Exception as e: log("copied", "failed: %s" % e)
     r.after(500, poll)
-log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); log("administrator", bool(ctypes.windll.shell32.IsUserAnAdmin())); poll(); r.mainloop()
+log("screen", [r.winfo_screenwidth(), r.winfo_screenheight()]); log("administrator", bool(ctypes.windll.shell32.IsUserAnAdmin())); poll(); SAVER_ and watch(); r.mainloop()

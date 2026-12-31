@@ -74,6 +74,13 @@ fresh(); adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER
 if q: tap((q[-1][0] + q[-1][2]) // 2, (q[-1][1] + q[-1][3]) // 2)
 a = where(40); s1 = time.time() - t; lock_open(); t = time.time(); b = where(60, ("lock",)); s2 = time.time() - t; shot("second-time")
 result("the second time: the app, one touch on the computer, the phone's lock, and the picture is there. No password and no code", bool(q) and a == "lock" and b == "picture", "card seen: %s, %s, %s. Seconds until the lock question %.0f, from the lock to the picture %.0f (the test looks about every 3 seconds)" % (bool(q), a, b, s1, s2))
+# 3b. the connection breaks off while the app is away for longer than 5 minutes: before it connects again the phone asks for its lock, and then no password and no code.
+# The last picture stays on the screen for a moment, so "picture" counts only after the lock was seen, and has to be there twice
+def away(answer_):
+    key(3); time.sleep(310); adb("shell", "svc wifi disable; svc data disable"); time.sleep(40); adb("shell", "svc wifi enable; svc data enable"); time.sleep(15); adb("logcat", "-c"); adb("shell", "monkey", "-p", P, "-c", "android.intent.category.LAUNCHER", "1")
+    a = where(150, ("picture",)); shot("away-back"); answer_(); b = where(90, ("lock",)); s = words(); time.sleep(10); c = where(30, ("lock",)); shot("away-after"); return a, b, c, s
+a, b, c, s = away(lock_open); result("away for more than 5 minutes and the connection broke off: the phone's lock is asked first, then the picture is there without a password or a code", (a, b, c) == ("lock", "picture", "picture"), "%s, %s, %s; %s" % (a, b, c, said()))
+a, b, c, s = away(lambda: key(4)); result("the same, but not confirmed: the window that asks says why it asks", a == "lock" and b in ("code", "password") and "not confirmed on the phone" in s, "%s, %s; %s" % (a, b, said()))
 # 4. the lock is not opened
 fresh(); link(); a = where(60); key(4); b = where(40, ("lock",)); s = words(); shot("cancelled"); k = kept(); result("not confirmed: the app says so, asks for the password and nothing is lost", a == "lock" and b == "password" and "not confirmed on the phone" in s and k.get("password") == "sealed", "%s, %s, %s" % (a, b, k))
 # 5. everything of the app copied, also its protected folder, and put into an app that never had the key: like another phone
@@ -82,7 +89,7 @@ k = kept(); result("control: the copy is complete", k.get("password") == "sealed
 result("a copy of the data does not open the computer: the password is asked again and the app says why", b == "password" and "were removed" in s and k.get("password") == "nothing", "%s, %s, %s; %s" % (a, b, k, said()))
 ok = give_password(True); c = where(60, ("password",)); give_code() if c == "code" else None; c = where(60, ("code",)); k = kept(); shot("kept-again"); result("typed once more and kept again, with a new key", ok and c == "picture" and k.get("password") == "sealed", "%s, %s" % (c, k))
 # 6. the screen lock of the phone is taken away
-fresh(); print(adb("shell", "locksettings clear --old " + PIN)); link(); a = where(90); s = words(); shot("lock-removed"); k = kept(); result("the screen lock was removed: what was saved is removed too, and the app says why", a == "password" and re.search("were removed|no screen lock", s) and k.get("password") == "nothing", "%s, %s; %s" % (a, k, said()))
+fresh(); print(adb("shell", "locksettings clear --old " + PIN)); link(); a = where(90); s = words(); shot("lock-removed"); k = kept(); result("the screen lock was removed: what was saved is removed too, and the app says why", a == "password" and "were removed" in s and "no screen lock" in s and k.get("password") == "nothing" and k.get("trusted device") in (None, "nothing"), "%s, %s; %s" % (a, k, said()))
 # 7. nothing is kept without a screen lock, and connecting is still possible
 give_password(True); time.sleep(4); s = words(); a = where(20); shot("no-lock"); press("^OK$", True); b = where(60, ("password",)); give_code() if b == "code" else None; b = where(60, ("code",)); k = kept(); shot("no-lock-in")
 result("no screen lock: the password is not kept, the app says why, and it connects without keeping it", a == "password" and "no screen lock" in s and b == "picture" and k.get("password") == "nothing" and not k["open text anywhere"], "%s, %s, %s" % (a, b, k))

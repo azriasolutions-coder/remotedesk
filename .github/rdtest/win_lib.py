@@ -18,14 +18,7 @@ def wins():
 def texts():
     o = []
     for w in wins():
-        try:
-            for c in w.descendants():
-                s = (c.window_text() or "").strip()
-                if s and s not in o: o.append(s)
-                if c.element_info.control_type in ("Edit", "Document", "Text"):
-                    try: v = (c.legacy_properties().get("Value") or "").strip()
-                    except Exception: v = ""
-                    if v and v not in o: o.append(v)
+        try: read(w, o)
         except Exception: pass
     return o
 def typ(s):
@@ -39,7 +32,7 @@ def typ(s):
         time.sleep(.05)
 def probe(): texts(); time.sleep(1.5); return texts()
 def dump(name):
-    s = probe(); open("out/ui-%s.txt" % name, "w", encoding="utf8").write("\n".join(s).replace(D["pw"], "***")); return s
+    s = probe(); open("out/ui-%s.txt" % name, "w", encoding="utf8").write(without_secrets("\n".join(s))); return s
 def kill(): sh("taskkill /F /IM RemoteDesk.exe"); time.sleep(2)
 def start(*a, wait=20):
     kill(); subprocess.Popen([EXE, *a]); time.sleep(wait)

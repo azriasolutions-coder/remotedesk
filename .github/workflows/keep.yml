@@ -7,9 +7,9 @@ permissions:
   contents: read
   actions: read
 env:
-  PHONE: "f38e305811fd7a64e9421aca041140d71f18d837" # branch phone-9
+  PHONE: "753236254b5ea453bf056cca2d72e633403e74d1" # branch phone-9
   GLUE: "ba7dab100cfde9ef3c359eb6d3a7d7de9a0e31f0" # the commit that puts the sealing to use. Without it the tests must fail
-  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # the Windows file
+  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a" # the Windows file
   STORE_APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
@@ -36,12 +36,18 @@ jobs:
       - name: gate, the secrets are sealed, moved, kept and removed as they should
         id: gate
         run: |
-          $RUN -- saved_secrets > now.txt 2>&1 || true; tail -40 now.txt; python3 test-branch/.github/rdtest/expect.py now.txt 8
-      - name: without the commit that uses it, four must fail and the others must pass
+          $RUN -- saved_secrets > now.txt 2>&1 || true; tail -40 now.txt; python3 test-branch/.github/rdtest/expect.py now.txt 9
+      - name: without the commit that uses it, five must fail and the others must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
-          git show $GLUE | git apply -R && git diff --stat; $RUN -- saved_secrets > red.txt 2>&1 || true; grep -E "^test |panicked|^error" red.txt || true; git checkout -q -- src libs
-          python3 test-branch/.github/rdtest/expect.py red.txt 8 "saved_secrets_(are_|stay_|of_the_former_way_are_moved)"
+          # only the part of this library: nothing else of the app is compiled here
+          git show $GLUE -- libs | git apply -R; git diff --stat; test -n "$(git diff --name-only)"; $RUN -- saved_secrets > red.txt 2>&1 || true; grep -E "^test |panicked|^error" red.txt || true; git checkout -q -- src libs
+          python3 test-branch/.github/rdtest/expect.py red.txt 9 "saved_secrets_(are_|stay_|of_the_former_way_are_moved)"
+      - name: as before the repair, only the former kind is removed when the screen lock is gone, then the new test must fail and the others must pass
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          test "$(grep -c "(all || " libs/hbb_common/src/config.rs)" = 2; sed -i 's/(all || /(false || /' libs/hbb_common/src/config.rs; $RUN -- saved_secrets > former.txt 2>&1 || true; grep -E "^test |panicked|^error" former.txt || true; git checkout -q -- libs
+          python3 test-branch/.github/rdtest/expect.py former.txt 9 "saved_secrets_are_all_removed_only"
       - name: nothing else in the settings changed its behaviour
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
@@ -64,13 +70,13 @@ jobs:
       - name: gate, the pages of the app have no error
         run: |
           gh run download 52698946849 -R $GITHUB_REPOSITORY -n bridge-artifact -D . && ls flutter/lib/generated_bridge.dart
-          cd flutter && dart analyze lib/common.dart lib/common/widgets/dialog.dart lib/mobile/pages/remote_page.dart lib/mobile/pages/home_page.dart 2>&1 | tee ../analyze.txt || true
+          cd flutter && dart analyze lib/common.dart lib/models/model.dart lib/common/widgets/dialog.dart lib/mobile/pages/remote_page.dart lib/mobile/pages/home_page.dart 2>&1 | tee ../analyze.txt || true
           grep -qE "issues? found" ../analyze.txt && ! grep -E "^ *error " ../analyze.txt
   file:
     # the compile steps come first. If one is red, or the build of the phone version is, no long test starts
     needs: [seal, pages]
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 270
     outputs: { win: "${{ steps.w.outputs.run }}", sum: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -78,7 +84,7 @@ jobs:
       - id: p
         run: MINUTES=100 bash .github/rdtest/built.sh remotedesk-android.yml "$PHONE" remotedesk-1.5.5-aarch64-apk && mv built built-phone
       - id: w
-        run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+        run: MINUTES=150 bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   computer:
     needs: file
     runs-on: windows-2022
@@ -90,11 +96,15 @@ jobs:
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
       - run: python .github/rdtest/alone.py prepare
-      - run: python .github/rdtest/alone.py seal
+      - run: python .github/rdtest/alone.py seal && python .github/rdtest/clean.py creds
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: creds-keep, path: creds, retention-days: 1 }
       - run: python .github/rdtest/alone.py hold
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-computer-keep, path: out, retention-days: 7 }
       - name: red if any line failed
@@ -127,10 +137,14 @@ jobs:
       - run: python .github/rdtest/phone_keep.py
       - if: always()
         run: cat out/results.txt; mkdir -p done; echo ok > done/x
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out done
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: done-keep, path: done, retention-days: 1 }
-      - if: always()
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-phone-keep, path: out, retention-days: 7 }
       - name: red if any line failed

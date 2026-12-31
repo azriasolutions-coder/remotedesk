@@ -66,7 +66,7 @@ def leave_alone():
             asked = time.time()
             if "done-" + WHO in artifacts(): break
         time.sleep(15)
-    result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state())); compare(); guesses()
+    result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state())); compare(); guesses(); wrong_codes("done/codes.json")
     log = host_log_of(); keep = json.load(open("creds.json"))["id"]; open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("session|launch|login|error|desktop|regist|refused|closed|2fa", l, re.I))[-90000:].replace(keep, "<id>"))
 def compare():
     # the times of both computers together: when could the other computer really use this one again
@@ -76,6 +76,14 @@ def compare():
     for name, text in (("network there", "STAND-IN for a start: reachable once the network was there"), ("signed out", "reachable after the user signed out"), ("service again", "reachable after the service had ended by force"), ("network back", "reachable after the network was away for 90 seconds")):
         g = [x for x in seen(at.get(name, 9e12)) if x[2] == "accepted"]; s = g and round(g[0][1] - at[name]); result(text, bool(g) and s <= 150, "accepted %s s later, with the two-factor code" % s if g else "never, or the step did not happen")
     if "network away" in at: x = seen(at["network away"] + 3, at["network back"]); result("control: without the network it was not reachable", bool(x) and all(y[2] != "accepted" for y in x), x)
+def wrong_codes(path, want=1):
+    # RD-22: a wrong code is given only by somebody who has the right password. The version before the repair wrote nothing: the pair "old" has to show that (want=0)
+    from datetime import datetime; at = [datetime.strptime(m, "%Y-%m-%d %H:%M:%S.%f %z").timestamp() for m in re.findall(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d\d:\d\d)\][^\n]*Login refused: wrong two-factor code", host_log_of())]
+    g = json.load(open(path)) if os.path.exists(path) else []; n = [sum(b - 2 <= x <= e + 2 for x in at) for b, e in g]
+    result("each wrong two-factor code left one line in the service log" if want else "red control, the version before the repair: a wrong two-factor code left no line", bool(g) and n == [want] * len(g) and len(at) == want * len(g), "wrong codes given: %d, lines at each of these moments: %s, lines in all: %d" % (len(g), n, len(at)))
+def old():
+    result("other computer connected with password and code while somebody was signed in", fetch("ready-" + WHO, "ready", 1500), ""); wrong_codes("ready/codes.json", 0); i = json.load(open("creds.json"))["id"]
+    open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in host_log_of().splitlines() if re.search("login|opened|closed|2fa|refused", l, re.I))[-60000:].replace(i, "<id>"))
 def guesses():
     # 7 wrong ones in a minute and 31 in total is what the code says. More than that must not get as far as the password
     log = host_log_of(); g = json.load(open("done/guess.json")) if os.path.exists("done/guess.json") else []; wrong, minute, total = (log.count("Login refused: " + x) for x in ("wrong password", "too many wrong attempts in this minute", "too many wrong attempts in total"))
@@ -94,4 +102,4 @@ def hold():
     # for the phone: a picture with many colours, so that "the picture is there" can be seen on the phone, and the log of what came in
     subprocess.Popen([sys.executable, "-c", COLOURS]); ok = fetch("done-" + WHO, "done", 60 * 80); log = host_log_of(); i = json.load(open("creds.json"))["id"]; result("the phone finished", ok, "")
     result("connections that arrived here (information)", None, "%d ended, %d wrong passwords" % (log.count("Connection closed: "), log.count("Login refused: wrong password"))); open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("login|opened|closed|2fa|trusted|refused", l, re.I))[-60000:].replace(i, "<id>"))
-if __name__ == "__main__": {"hold": hold, "prepare": prepare_alone, "seal": lambda: seal_all([WHO]), "leave": sign_everybody_out if FULL else leave_alone}[sys.argv[1]](); print("failed checks:", FAILED)
+if __name__ == "__main__": {"hold": hold, "prepare": prepare_alone, "seal": lambda: seal_all([WHO]), "leave": old if WHO == "old" else sign_everybody_out if FULL else leave_alone}[sys.argv[1]](); print("failed checks:", FAILED)

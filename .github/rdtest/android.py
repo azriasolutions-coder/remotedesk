@@ -144,6 +144,7 @@ line()
 line(("commit", "keyboard")); line(("commit", "מקלדת")); line(("commit", "שלום"), ("commit", " עולם"))
 line(("compose", "tha"), ("commit", "thanks ")); line(("compose", "תוד"), ("commit", "תודה "))
 line(("compose", "helo"), ("commit", "hello ")); line(("compose", "שלמו"), ("commit", "שלום"))
-time.sleep(3); shot("words-typed"); l = [x.split("wordkeyboard", 1)[-1] for x in adb("logcat", "-d", "-s", "wordkeyboard").splitlines() if "[" in x]
-result("control: the app took every word from the test keyboard", len([x for x in l if x.endswith("true")]) == sent, "%d handed over, %d taken" % (sent, len([x for x in l if x.endswith("true")])))
+time.sleep(3); shot("words-typed"); l = [x.split("wordkeyboard", 1)[-1] for x in adb("logcat", "-d", "-s", "wordkeyboard").splitlines()]
+# the log breaks a message with a line break in it into two lines, only the second one ends with the answer (31.12: 8 of 20 were not counted)
+n = len([x for x in l if x.rstrip().endswith("] true")]); result("control: the app took every word from the test keyboard", n == sent, "%d handed over, %d taken" % (sent, n))
 print("failed checks:", FAILED)

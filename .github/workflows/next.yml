@@ -7,10 +7,15 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # branch build-9
+  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a" # branch build-9
   FIX_LOCK: "cbfc5edfc4c224572300beeddda71cc2f3998a1a" # RD-10, the computer locks after every ending
   FIX_FILES: "a551f4fb4643fa7e065ab96d783c65f1e797b487" # RD-13, no files behind the lock
   FIX_TERMINAL: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # RD-14, no terminal behind the lock without a user of Windows
+  FIX_SAVER: "d3bb2bb725fa7ff7d0c161d96b86ea1284b8201a" # RD-23, a running screen saver counts as locked. Only Windows compiles it, here it is only taken out
+  FIX_REQUESTS: "4890c9c072bd06bfb3dcf58a2fa3342c51269ff6" # RD-20, no new command in a terminal that was opened before the lock
+  FIX_TELL: "324ff7a77687ac0f5ca71a2dfab4e40e3ccafab3" # its own line in the log when Windows does not answer
+  FIX_MOMENT: "cab675c815812bf3a96e75b63ece07461bd9117a" # RD-23, closed until 3 seconds after a screen saver was last seen
+  TESTS_MOMENT: "d6c271950e852eaf2e84e062fffcb7440f406c16" # its two tests, in the way when the older commits are taken out
   FIX_TYPING: "b17505027a251efe300a1117a89cd68fe0cff1d1" # replaced letters on the phone keyboard
 jobs:
   connection:
@@ -43,19 +48,32 @@ jobs:
         id: gate
         run: |
           $RUN -- remotedesk > now.txt 2>&1 || true; tail -60 now.txt
-          $EXPECT now.txt 23
+          $EXPECT now.txt 28
       - name: without the fix for the lock, the four endings must fail and the controls must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
           git show $FIX_LOCK | git apply -R && git diff --stat
           $RUN -- remotedesk > lock.txt 2>&1 || true; grep -E "^test |panicked|the computer stayed|^error" lock.txt || true; git checkout -q -- src
-          $EXPECT lock.txt 23 "remotedesk_lock_when_"
+          $EXPECT lock.txt 28 "remotedesk_lock_when_"
+      - name: without the seconds after a screen saver, their two tests must fail and the others must pass
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          git show $FIX_MOMENT | git apply -R && git diff --stat
+          $RUN -- remotedesk > moment.txt 2>&1 || true; grep -E "^test |panicked|^error" moment.txt || true; git checkout -q -- src
+          $EXPECT moment.txt 28 "remotedesk_saver_"
+      - name: without the rule for a terminal that is already open, its test must fail and the controls must pass
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          # the seconds after a screen saver stand on it, so they go with it
+          git show $FIX_MOMENT | git apply -R && git show $FIX_REQUESTS | git apply -R && git diff --stat
+          $RUN -- remotedesk > requests.txt 2>&1 || true; grep -E "^test |panicked|^error" requests.txt || true; git checkout -q -- src
+          $EXPECT requests.txt 28 "remotedesk_(terminal_no_request|saver_)"
       - name: without the rule for files and for a terminal, everything behind the lock must fail and the controls must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
-          git show $FIX_TERMINAL | git apply -R && git show $FIX_FILES | git apply -R && git diff --stat
+          for c in $FIX_MOMENT $TESTS_MOMENT $FIX_TELL $FIX_REQUESTS $FIX_SAVER $FIX_TERMINAL $FIX_FILES; do git show $c | git apply -R || exit 1; done; git diff --stat
           $RUN -- remotedesk > files.txt 2>&1 || true; grep -E "^test |panicked|^error" files.txt || true; git checkout -q -- src
-          $EXPECT files.txt 22 "remotedesk_(files_(no_|a_running)|terminal_not_)"
+          $EXPECT files.txt 25 "remotedesk_(files_(no_|a_running)|terminal_(not_|no_))"
   typing:
     # what the phone sends when its keyboard replaces letters that were typed before
     if: contains(github.event.head_commit.message, '[typing]')

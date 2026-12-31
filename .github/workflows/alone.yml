@@ -1,5 +1,5 @@
 # TEST ONLY, branch test/windows-installer. A computer with nobody at it, reached from another one with password and two-factor code. Publishes nothing.
-# "alone": the tests run in a session that stays disconnected, a second user signs in and out. "out": every user is signed out. Windows itself is never started again
+# "old": the version before RD-22, only to show that the count of the wrong codes can be red. "alone": the tests run in a session that stays disconnected, a second user signs in and out. "out": every user is signed out. Windows itself is never started again
 name: TEST nobody at the computer
 on:
   push:
@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a"
+  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -18,17 +18,18 @@ jobs:
   file:
     if: contains(github.event.head_commit.message, '[alone]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 330
     outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - run: bash .github/rdtest/turn.sh
       - id: w
         run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   host:
     needs: file
-    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11] } }
-    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
+    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11, old] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52919555208' || needs.file.outputs.run }}", FILE: "${{ matrix.who == 'old' && '75a26d9e1519fb14f76b862fbd5774db' || needs.file.outputs.file }}" }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     # when every user is signed out, the agent of the test machine ends too. That is expected and is no result
     continue-on-error: ${{ startsWith(matrix.who, 'out') }}
@@ -39,7 +40,7 @@ jobs:
         with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
       - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
       - run: python .github/rdtest/alone.py prepare
-      - run: python .github/rdtest/alone.py seal
+      - run: python .github/rdtest/alone.py seal && python .github/rdtest/clean.py creds
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "creds-${{ matrix.who }}", path: "creds", retention-days: 1 }
       - if: startsWith(matrix.who, 'out')
@@ -47,12 +48,18 @@ jobs:
       - if: startsWith(matrix.who, 'out')
         run: cd /c/rdboot && npm init -y > /dev/null && npm install --no-audit --no-fund --ignore-scripts @actions/artifact@2.3.2 2>&1 | tail -3
       - if: startsWith(matrix.who, 'out')
+        run: python .github/rdtest/clean.py out
+      - if: startsWith(matrix.who, 'out')
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-prepare-${{ matrix.who }}", path: out, retention-days: 7 }
       - run: python .github/rdtest/alone.py leave
       - if: always()
         run: cat out/results.txt
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
       - name: red if any line failed
@@ -60,8 +67,8 @@ jobs:
         run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
   from:
     needs: file
-    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11] } }
-    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
+    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11, old] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52919555208' || needs.file.outputs.run }}", FILE: "${{ matrix.who == 'old' && '75a26d9e1519fb14f76b862fbd5774db' || needs.file.outputs.file }}" }
     runs-on: windows-2022
     timeout-minutes: 160
     defaults: { run: { shell: bash } }
@@ -73,16 +80,21 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
       - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',1800) else 1)"
-      - run: python .github/rdtest/alone_from.py a
+      - run: python .github/rdtest/alone_from.py a && python .github/rdtest/clean.py ready
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "ready-${{ matrix.who }}", path: "ready", retention-days: 1 }
-      - run: python .github/rdtest/alone_from.py b
+      - if: matrix.who != 'old'
+        run: python .github/rdtest/alone_from.py b
       - if: always()
         run: cat out/results.txt; mkdir -p done; echo ok > done/x
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out done
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "done-${{ matrix.who }}", path: done, retention-days: 1 }
-      - if: always()
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-from-${{ matrix.who }}", path: out, retention-days: 7 }
       - name: red if any line failed
