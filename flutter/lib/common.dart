@@ -2594,11 +2594,6 @@ connectMainDesktop(String id,
   }
 }
 
-/// Connect to a peer with [id].
-/// If [isFileTransfer], starts a session only for file transfer.
-/// If [isViewCamera], starts a session only for view camera.
-/// If [isTcpTunneling], starts a session only for tcp tunneling.
-/// If [isRDP], starts a session only for rdp.
 /// Why the phone did not open or did not keep a saved password. The window of the password shows it.
 String savedSecretsProblem = '';
 
@@ -2636,6 +2631,11 @@ Future<bool> openSavedSecrets({String id = '', bool save = false}) async {
   return state == 'open' || state == 'none';
 }
 
+/// Connect to a peer with [id].
+/// If [isFileTransfer], starts a session only for file transfer.
+/// If [isViewCamera], starts a session only for view camera.
+/// If [isTcpTunneling], starts a session only for tcp tunneling.
+/// If [isRDP], starts a session only for rdp.
 connect(BuildContext context, String id,
     {bool isFileTransfer = false,
     bool isViewCamera = false,
