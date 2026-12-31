@@ -3069,8 +3069,8 @@ pub mod server_side {
     use hbb_common::{config, log};
     use jni::{
         errors::{Error as JniError, Result as JniResult},
-        objects::{JClass, JObject, JString},
-        sys::{jboolean, jstring},
+        objects::{JByteArray, JClass, JObject, JString},
+        sys::{jboolean, jint, jstring},
         JNIEnv,
     };
 
@@ -3103,6 +3103,44 @@ pub mod server_side {
             }
         }
         std::thread::spawn(move || start_server(true));
+    }
+
+    /// The key of the saved secrets, after the fingerprint or the PIN of the phone (SavedSecrets.kt).
+    /// Returns how many computers lost their saved password, or -1 if this is no key. An empty key
+    /// says that there can be none: whatever is still kept in the former way is removed then.
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_setSavedSecretsKey(
+        env: JNIEnv,
+        _class: JClass,
+        key: JByteArray,
+    ) -> jint {
+        use hbb_common::password_security::saved_secrets;
+        crate::common::init_sodium();
+        let Ok(mut key) = env.convert_byte_array(&key) else {
+            return -1;
+        };
+        let ok = saved_secrets::set_key(&key) || key.is_empty();
+        key.iter_mut().for_each(|x| *x = 0);
+        if ok {
+            config::PeerConfig::renew_saved_secrets() as jint
+        } else {
+            -1
+        }
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_forgetSavedSecretsKey(_env: JNIEnv, _class: JClass) {
+        hbb_common::password_security::saved_secrets::forget_key();
+    }
+
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_ffi_FFI_hasSavedSecrets(
+        mut env: JNIEnv,
+        _class: JClass,
+        id: JString,
+    ) -> jboolean {
+        let id: String = env.get_string(&id).map(Into::into).unwrap_or_default();
+        config::PeerConfig::has_saved_secrets(&id) as jboolean
     }
 
     #[no_mangle]

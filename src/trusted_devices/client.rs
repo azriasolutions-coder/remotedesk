@@ -4,7 +4,10 @@ use hbb_common::{
     anyhow::anyhow,
     bail,
     config::{Config, PeerConfig, PeerInfoSerde},
-    password_security::symmetric_crypt,
+    password_security::{
+        saved_secrets::{self, Saved},
+        symmetric_crypt,
+    },
     tokio, ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
@@ -205,8 +208,16 @@ impl Credentials {
         if saved.issuer != self.issuer {
             return Ok(None);
         }
-        let token = symmetric_crypt(&saved.ciphertext, false)
-            .map_err(|_| anyhow!("Could not decrypt trusted-device credential"))?;
+        let token = if saved_secrets::in_use() {
+            match saved_secrets::open(&saved.ciphertext) {
+                Saved::Open(token) => token,
+                // Locked, lost or kept in the former way: the code is asked for once more.
+                _ => return Ok(None),
+            }
+        } else {
+            symmetric_crypt(&saved.ciphertext, false)
+                .map_err(|_| anyhow!("Could not decrypt trusted-device credential"))?
+        };
         if token.len() != TOKEN_BYTES {
             bail!("Invalid stored trusted-device credential");
         }
@@ -217,8 +228,14 @@ impl Credentials {
         if token.len() != TOKEN_BYTES {
             bail!("Invalid issued trusted-device credential");
         }
-        let ciphertext = symmetric_crypt(token, true)
-            .map_err(|_| anyhow!("Could not encrypt trusted-device credential"))?;
+        let ciphertext = if saved_secrets::in_use() {
+            saved_secrets::seal(token)
+                .map(String::into_bytes)
+                .ok_or_else(|| anyhow!("The saved secrets of this phone are locked"))?
+        } else {
+            symmetric_crypt(token, true)
+                .map_err(|_| anyhow!("Could not encrypt trusted-device credential"))?
+        };
         let saved = SavedToken {
             issuer: self.issuer.clone(),
             ciphertext,

@@ -1831,6 +1831,13 @@ impl PeerConfig {
         match confy::load_path(Self::path(id)) {
             Ok(config) => {
                 let mut config: PeerConfig = config;
+                if saved_secrets::in_use() {
+                    if config.open_secrets() {
+                        config.store_(id);
+                    }
+                    config.trusted_device_v2.clear();
+                    return config;
+                }
                 let mut store = false;
                 let (password, _, store2) =
                     decrypt_vec_or_original(&config.password, PASSWORD_ENC_VERSION);
@@ -1870,17 +1877,24 @@ impl PeerConfig {
 
     fn store_(&self, id: &str) {
         let mut config = self.clone();
-        config.password =
-            encrypt_vec_or_original(&config.password, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
-        for opt in ["rdp_password", "os-username", "os-password"] {
-            if let Some(v) = config.options.get_mut(opt) {
-                *v = encrypt_str_or_original(v, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+        if !saved_secrets::in_use() {
+            config.password =
+                encrypt_vec_or_original(&config.password, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN);
+            for opt in ["rdp_password", "os-username", "os-password"] {
+                if let Some(v) = config.options.get_mut(opt) {
+                    *v = encrypt_str_or_original(v, PASSWORD_ENC_VERSION, ENCRYPT_MAX_LEN)
+                }
             }
         }
         let _lock = PEER_CONFIG_WRITE_LOCK.lock().unwrap();
         // A stale settings snapshot must not overwrite a newly issued credential.
         config.trusted_device_v2 = match try_load_path_for_store::<Self>(Self::path(id)) {
-            Ok(stored) => stored.trusted_device_v2,
+            Ok(stored) => {
+                if saved_secrets::in_use() {
+                    config.seal_secrets(&stored);
+                }
+                stored.trusted_device_v2
+            }
             Err(err) => {
                 crate::throttled_log!(
                     CONFIG_STORE_LOG_INTERVAL,

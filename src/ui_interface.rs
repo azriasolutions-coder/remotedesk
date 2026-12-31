@@ -301,11 +301,20 @@ pub fn set_kb_layout_type(kb_layout_type: String) {
 
 #[inline]
 pub fn peer_has_password(id: String) -> bool {
+    if hbb_common::password_security::saved_secrets::in_use() {
+        return PeerConfig::has_saved_password(&id);
+    }
     !PeerConfig::load(&id).password.is_empty()
 }
 
 #[inline]
 pub fn forget_password(id: String) {
+    if hbb_common::password_security::saved_secrets::in_use() {
+        if let Err(err) = PeerConfig::forget_saved_password(&id) {
+            log::error!("Failed to forget the password of '{}': {}", id, err);
+        }
+        return;
+    }
     let mut c = PeerConfig::load(&id);
     c.password.clear();
     c.store(&id);
