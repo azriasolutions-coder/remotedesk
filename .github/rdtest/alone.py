@@ -79,7 +79,10 @@ def compare():
 def guesses():
     # 7 wrong ones in a minute and 31 in total is what the code says. More than that must not get as far as the password
     log = host_log_of(); g = json.load(open("done/guess.json")) if os.path.exists("done/guess.json") else []; wrong, minute, total = (log.count("Login refused: " + x) for x in ("wrong password", "too many wrong attempts in this minute", "too many wrong attempts in total"))
-    result("guessing passwords with nobody signed in is stopped, for a minute and then for good", bool(g) and minute > 0 and total > 0 and wrong <= 31 + 8, "service log: %d wrong, %d stopped for the minute, %d stopped for good" % (wrong, minute, total)); result("after that even the right password does not get in", bool(g) and g[0][1] not in ("accepted", "code"), g)
+    result("guessing passwords with nobody signed in is stopped, for a minute and then for good", bool(g) and minute > 0 and total > 0 and wrong <= 31 + 8, "service log: %d wrong, %d stopped for the minute, %d stopped for good" % (wrong, minute, total))
+    # the right password after it: this computer itself must have written the refusal, at that very moment
+    from datetime import datetime; at = [datetime.strptime(m, "%Y-%m-%d %H:%M:%S.%f %z").timestamp() for m in re.findall(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d\d:\d\d)\][^\n]*Login refused: too many wrong attempts in total", log)]
+    said = [round(x - g[0][2]) for x in at if g and g[0][2] - 5 <= x <= g[0][3] + 5]; result("after that even the right password is refused, written by this computer at that moment", bool(said), "refused %s seconds after the start of the attempt, the other side read: %s" % (said, g[0][1] if g else "nothing"))
 def sign_everybody_out():
     # the whole computer without any user. The agent of the test machine lives in the session of its user and ends with it, so a task of the system does the work and reports by itself
     import shutil

@@ -67,12 +67,13 @@ def alone():
     a = enter(trust=True); b = enter(); asked = LINE[-1][4]; shot("trusted"); result("this computer was trusted: afterwards the password is enough", a == "accepted" and b == "accepted" and not asked, "%s, then %s, code asked: %s" % (a, b, asked))
     a = enter("wrong-" + D["pw"][:4]); result("trusted, but a wrong password: refused", a == "wrong", a); GUESS.append(guess())
 def guess():
-    # somebody who only knows the ID tries passwords while nobody is at the computer. The service log on the other side is the judge
-    n, said, t = 0, [], time.time(); a = first_try("Bad0x")
-    while time.time() - t < 1080 and a != "total":
-        if a == "wrong": n += 1; a = next_try("Bad%dx" % n); continue
-        said.append(a); print(time.strftime("%H:%M:%S"), "tried", n, a, flush=True); time.sleep(20); a = first_try("Bad%dx" % n)
-    shot("guessed"); b = enter(); shot("guessed-then-right"); result("guessing passwords, nobody signed in (information, the service log decides)", None, "%d wrong, then: %s, last: %s, the right password after it: %s" % (n, sorted(set(said)), a, b)); json.dump({"wrong": n, "right after": b, "from": t}, open("out/guessed.json", "w")); return n, b
+    # somebody who only knows the ID tries passwords while nobody is at the computer. The service log on the other side is the judge:
+    # the window with "Too many wrong attempts" was not read by this program on 29.12 (the pictures show it, the answer was "accepted" and "unknown")
+    n, said, t, row = 0, [], time.time(), 0; a = first_try("Bad0x")
+    while time.time() - t < 1080 and a != "total" and row < 4:
+        if a == "wrong": n += 1; row = 0; a = next_try("Bad%dx" % n); continue
+        said.append(a); row += 1; print(time.strftime("%H:%M:%S"), "tried", n, a, flush=True); time.sleep(20); a = first_try("Bad%dx" % n)
+    shot("guessed"); r = time.time(); b = enter(); shot("guessed-then-right"); e = time.time(); result("guessing passwords, nobody signed in (information, the service log decides)", None, "%d wrong, then: %s, last: %s, the right password after it: %s" % (n, sorted(set(said)), a, b)); json.dump({"wrong": n, "right after": b, "from": r, "to": e}, open("out/guessed.json", "w")); return n, b, r, e
 def out():
     # is the other machine still there once its last user has gone? Only its own report can say so. Without a report nothing is said about our program
     t, good, seen = time.time(), None, []; time.sleep(60)
