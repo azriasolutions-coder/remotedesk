@@ -2579,6 +2579,9 @@ impl Connection<'_> {
         // Only the program for Windows is given out for computers that are reached from outside.
         #[cfg(all(not(windows), not(test)))]
         let screen_open = Some(true);
+        if screen_open.is_none() {
+            log::warn!("Windows did not say whether this computer is locked, so it counts as locked");
+        }
         screen_open != Some(true)
     }
 
