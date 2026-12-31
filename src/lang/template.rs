@@ -838,5 +838,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("uninstall-data-question", ""),
         ("The computer is locked. Unlock its screen first, then transfer files.", ""),
         ("The computer is locked. Unlock its screen first, or open the terminal as administrator, with a user and password of Windows.", ""),
+        ("saved-secrets-title", ""),
+        ("saved-secrets-open-tip", ""),
+        ("saved-secrets-save-tip", ""),
+        ("saved-secrets-cancelled-tip", ""),
+        ("saved-secrets-no-screen-lock-tip", ""),
+        ("saved-secrets-failed-tip", ""),
+        ("saved-secrets-lost-tip", ""),
     ].iter().cloned().collect();
 }

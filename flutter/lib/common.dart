@@ -2599,6 +2599,43 @@ connectMainDesktop(String id,
 /// If [isViewCamera], starts a session only for view camera.
 /// If [isTcpTunneling], starts a session only for tcp tunneling.
 /// If [isRDP], starts a session only for rdp.
+/// Why the phone did not open or did not keep a saved password. The window of the password shows it.
+String savedSecretsProblem = '';
+
+/// Android: the passwords that are saved for other computers open with the fingerprint or the PIN of the
+/// phone. With [save] it asks also if nothing is saved yet for [id]. True if they can be read and written
+/// now, or if there is nothing to open.
+Future<bool> openSavedSecrets({String id = '', bool save = false}) async {
+  if (!isAndroid) return true;
+  savedSecretsProblem = '';
+  var state = 'failed';
+  var lost = 0;
+  try {
+    final r = await gFFI
+        .invokeMethodWithResult<Map<dynamic, dynamic>>('open_saved_secrets', {
+      // The settings of a computer are kept without the key of its server.
+      'id': id.split('?').first,
+      'save': save,
+      'title': translate('saved-secrets-title'),
+      'text': translate(save ? 'saved-secrets-save-tip' : 'saved-secrets-open-tip'),
+    });
+    state = r?['state'] ?? state;
+    lost = r?['lost'] ?? 0;
+  } catch (e) {
+    debugPrint('open_saved_secrets: $e');
+  }
+  if (lost > 0) {
+    savedSecretsProblem = 'saved-secrets-lost-tip';
+  } else if (state == 'cancelled') {
+    savedSecretsProblem = 'saved-secrets-cancelled-tip';
+  } else if (state == 'no_screen_lock') {
+    savedSecretsProblem = 'saved-secrets-no-screen-lock-tip';
+  } else if (state == 'failed') {
+    savedSecretsProblem = 'saved-secrets-failed-tip';
+  }
+  return state == 'open' || state == 'none';
+}
+
 connect(BuildContext context, String id,
     {bool isFileTransfer = false,
     bool isViewCamera = false,
@@ -2629,6 +2666,11 @@ connect(BuildContext context, String id,
   forceRelay = id != oldId || forceRelay;
   assert(!(isFileTransfer && isTcpTunneling && isRDP),
       "more than one connect type");
+  if (isAndroid) {
+    // If it is refused the connection goes on without the saved password, and the window asks for it.
+    await openSavedSecrets(id: id);
+    if (!context.mounted) return;
+  }
 
   if (isDesktop) {
     if (desktopType == DesktopType.main) {

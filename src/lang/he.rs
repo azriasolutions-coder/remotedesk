@@ -844,5 +844,12 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("uninstall-data-question", "למחוק מהמחשב הזה גם את המזהה, הסיסמה הקבועה וההגדרות של RemoteDesk?\n\nכן: הם יימחקו מהמחשב.\nלא: הם יישארו, וכך התקנה הבאה תשתמש באותו מזהה ובאותה סיסמה.\nביטול: התוכנה לא תוסר."),
         ("The computer is locked. Unlock its screen first, then transfer files.", "המחשב נעול. פותחים אותו במסך ואז מעבירים קבצים."),
         ("The computer is locked. Unlock its screen first, or open the terminal as administrator, with a user and password of Windows.", "המחשב נעול. פותחים אותו במסך, או בוחרים מסוף (הרץ כמנהל) ונכנסים עם משתמש וסיסמה של Windows."),
+        ("saved-secrets-title", "פתיחת הסיסמאות השמורות"),
+        ("saved-secrets-open-tip", "מאשרים בטביעת אצבע או בקוד של הטלפון, ומתחברים עם הסיסמה השמורה."),
+        ("saved-secrets-save-tip", "מאשרים בטביעת אצבע או בקוד של הטלפון, והסיסמה נשמרת בו."),
+        ("saved-secrets-cancelled-tip", "לא היה אישור בטלפון, ולכן הסיסמה השמורה נשארה סגורה ולא נשמר דבר חדש. אפשר להקליד את הסיסמה."),
+        ("saved-secrets-no-screen-lock-tip", "בטלפון הזה אין נעילת מסך, ולכן אי אפשר לשמור בו סיסמה. קובעים נעילת מסך בהגדרות הטלפון, או מתחברים בלי לשמור."),
+        ("saved-secrets-failed-tip", "הטלפון לא הצליח לפתוח את האחסון המוגן שלו, ולכן הסיסמה לא נשמרת. אפשר להקליד אותה ולהתחבר."),
+        ("saved-secrets-lost-tip", "סיסמאות שהיו שמורות בטלפון לא עברו לאחסון המוגן שלו, ולכן נמחקו. מקלידים את הסיסמה שוב."),
     ].iter().cloned().collect();
 }

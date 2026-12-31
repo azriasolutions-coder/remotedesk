@@ -961,6 +961,14 @@ void enterUserLoginAndPasswordDialog(SessionID sessionId,
   );
 }
 
+Widget savedSecretsProblemWidget(BuildContext context) => Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Text(
+        translate(savedSecretsProblem),
+        style: TextStyle(color: Theme.of(context).colorScheme.error),
+      ).paddingOnly(bottom: 8),
+    );
+
 _connectDialog(
   SessionID sessionId,
   OverlayDialogManager dialogManager, {
@@ -991,7 +999,7 @@ _connectDialog(
       closeConnection();
     }
 
-    submit() {
+    submit() async {
       if (osUsernameController != null) {
         if (osUsernameController.text.trim().isEmpty) {
           errUsername.value = translate('Empty Username');
@@ -1003,6 +1011,12 @@ _connectDialog(
       final osPassword = osPasswordController?.text.trim() ?? '';
       final password = passwordController?.text.trim() ?? '';
       if (passwordController != null && password.isEmpty) return;
+      if (rememberPassword && !await openSavedSecrets(save: true)) {
+        // Not kept, and the window says why. OK once more connects without keeping it.
+        setState(() => rememberPassword = false);
+        return;
+      }
+      savedSecretsProblem = '';
       gFFI.login(
         osUsername,
         osPassword,
@@ -1099,6 +1113,7 @@ _connectDialog(
       return Column(
         children: [
           descWidget(translate('verify_rustdesk_password_tip')),
+          if (savedSecretsProblem.isNotEmpty) savedSecretsProblemWidget(context),
           PasswordWidget(
             controller: passwordController,
             autoFocus: osUsernameController == null,
@@ -2371,7 +2386,13 @@ void enter2FaDialog(
       closeConnection();
     }
 
-    submit() {
+    submit() async {
+      if (trustThisDevice.value && !await openSavedSecrets(save: true)) {
+        trustThisDevice.value = false;
+        setState(() {});
+        return;
+      }
+      savedSecretsProblem = '';
       gFFI.send2FA(sessionId, controller.text.trim(), trustThisDevice.value);
       close();
       dialogManager.showLoading(translate('Logging in...'),
@@ -2405,6 +2426,7 @@ void enter2FaDialog(
             codeField,
             if (bind.sessionGetEnableTrustedDevices(sessionId: sessionId))
               trustField,
+            if (savedSecretsProblem.isNotEmpty) savedSecretsProblemWidget(context),
           ],
         ),
         actions: [
