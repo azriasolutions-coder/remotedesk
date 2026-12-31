@@ -3342,6 +3342,7 @@ impl Connection<'_> {
                         );
                     } else {
                         self.update_failure(failure, false, 1);
+                        log::warn!("Login refused: wrong two-factor code, ip={}", self.ip);
                         self.send_login_error(crate::client::LOGIN_MSG_2FA_WRONG)
                             .await;
                     }
