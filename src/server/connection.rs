@@ -2023,8 +2023,7 @@ impl Connection<'_> {
             return false;
         }
         // One that signed in to Windows itself was checked above and needs no open screen.
-        let signed_in = !self.lr.os_login.username.trim().is_empty();
-        if self.terminal && !signed_in && Self::is_behind_lock() {
+        if self.terminal && !self.terminal_signed_in() && Self::is_behind_lock() {
             log::warn!("Connection for a terminal refused: this computer is locked");
             self.send_login_error_before_close(crate::common::TERMINAL_BEHIND_LOCK)
                 .await;
@@ -2580,7 +2579,16 @@ impl Connection<'_> {
         // Only the program for Windows is given out for computers that are reached from outside.
         #[cfg(all(not(windows), not(test)))]
         let screen_open = Some(true);
+        if screen_open.is_none() {
+            log::warn!("Windows did not say whether this computer is locked, so it counts as locked");
+        }
         screen_open != Some(true)
+    }
+
+    /// With a user and password of Windows. A login after the first one is thrown away, so this is
+    /// the user that was checked.
+    fn terminal_signed_in(&self) -> bool {
+        !self.lr.os_login.username.trim().is_empty()
     }
 
     /// Says it in a window of the other side, once for a series of requests.
@@ -2590,12 +2598,17 @@ impl Connection<'_> {
             return;
         }
         self.told_locked = Some(Instant::now());
-        log::warn!("Request for files refused: this computer is locked");
+        let (what, title, text) = if self.terminal {
+            ("a terminal", "Terminal", crate::common::TERMINAL_BEHIND_LOCK)
+        } else {
+            ("files", "Transfer file", crate::common::FILES_BEHIND_LOCK)
+        };
+        log::warn!("Request for {} refused: this computer is locked", what);
         let mut msg_out = Message::new();
         msg_out.set_message_box(MessageBox {
             msgtype: "custom-nook-nocancel-hasclose".to_owned(),
-            title: "Transfer file".to_owned(),
-            text: crate::common::FILES_BEHIND_LOCK.to_owned(),
+            title: title.to_owned(),
+            text: text.to_owned(),
             ..Default::default()
         });
         self.send(msg_out).await;
@@ -6666,6 +6679,14 @@ impl Connection<'_> {
             // unreachable, but keep it for safety
             bail!("Terminal user token is not set.");
         };
+        // A command that runs may go on, as a running copy may. Nothing new behind the lock (RD-20).
+        if (action.has_open() || action.has_data())
+            && !self.terminal_signed_in()
+            && Self::is_behind_lock()
+        {
+            self.tell_it_is_locked().await;
+            return Ok(());
+        }
         let mut proxy = terminal_service::TerminalServiceProxy::new(
             self.terminal_service_id.clone(),
             Some(self.terminal_persistent),
@@ -8440,6 +8461,8 @@ mod test {
         // thrown away before it reaches a rule: a refusal could not be told from "never arrived".
         let kind = if conn.file_transfer.is_some() {
             AuthConnType::FileTransfer
+        } else if conn.terminal {
+            AuthConnType::Terminal
         } else {
             AuthConnType::Remote
         };
@@ -8696,6 +8719,78 @@ mod test {
     #[tokio::test]
     async fn remotedesk_terminal_control_with_a_user_of_windows_behind_the_lock() {
         assert_eq!(answer_to_a_terminal(Some(false), "somebody").await, Ok(()));
+    }
+
+    // A terminal that is already open (RD-20) opens another one, types, changes its size and closes.
+    // There is no terminal behind it here, so each action that gets through is answered with an
+    // error of its own. Returns how many got through, and how often the other side was told why not.
+    async fn ask_a_terminal(
+        screen_open: Option<bool>,
+        windows_user: &'static str,
+    ) -> (usize, usize) {
+        const TEXT: &str = "The computer is locked. Unlock its screen first, or open the terminal \
+            as administrator, with a user and password of Windows.";
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        SCREEN_OPEN.with(|x| x.set(screen_open));
+        let prepare: Prepare = Box::new(move |conn| {
+            conn.terminal = true;
+            conn.terminal_user_token = Some(TerminalUserToken::SelfUser);
+            conn.lr.os_login = Some(OSLogin {
+                username: windows_user.to_owned(),
+                ..Default::default()
+            })
+            .into();
+            let_in(conn);
+        });
+        let (session, mut controller, _held) = start_session(prepare).await;
+        let action = |set: fn(&mut TerminalAction)| {
+            msg(|m| {
+                let mut action = TerminalAction::new();
+                set(&mut action);
+                m.set_terminal_action(action);
+            })
+        };
+        let requests = [
+            action(|a| a.mut_open().terminal_id = 1),
+            action(|a| a.mut_data().terminal_id = 1),
+            action(|a| a.mut_resize().terminal_id = 1),
+            action(|a| a.mut_close().terminal_id = 1),
+            // Answered in any case, so everything before it was dealt with.
+            msg(|m| m.mut_test_delay().from_client = true),
+        ];
+        for request in &requests {
+            controller.send(request).await.unwrap();
+        }
+        let (mut through, mut told) = (0, 0);
+        loop {
+            let message = next_message(&mut controller).await;
+            if message.has_test_delay() && message.test_delay().from_client {
+                break;
+            }
+            through += message.has_terminal_response() as usize;
+            told += (message.has_message_box() && message.message_box().text == TEXT) as usize;
+        }
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        (through, told)
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_no_request_while_the_screen_is_locked() {
+        for screen_open in [Some(false), None] {
+            // Its size and its end are no new commands. Told once, not once for each key.
+            assert_eq!(ask_a_terminal(screen_open, "").await, (2, 1), "{screen_open:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_requests_with_an_open_screen() {
+        assert_eq!(ask_a_terminal(Some(true), "").await, (4, 0));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_terminal_control_requests_with_a_user_of_windows_behind_the_lock() {
+        assert_eq!(ask_a_terminal(Some(false), "somebody").await, (4, 0));
     }
 
     struct Asked {
