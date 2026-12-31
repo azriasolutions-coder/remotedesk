@@ -31,6 +31,8 @@ jobs:
       - run: sudo apt-get -y update > /dev/null && sudo apt-get install -y clang libclang-dev > /dev/null
       - name: gate, the storage of the settings compiles
         run: |
+          # the private key of another test of this library was left out of our public copy. An empty file lets it compile, that test does not run here
+          test ! -e libs/hbb_common/tests/data/websocket-key.pem && : > libs/hbb_common/tests/data/websocket-key.pem
           $RUN --no-run > compile.txt 2>&1 || { grep -A14 -E "^error" compile.txt | head -150; tail -5 compile.txt; exit 1; }
           tail -3 compile.txt
       - name: gate, the secrets are sealed, moved, kept and removed as they should
