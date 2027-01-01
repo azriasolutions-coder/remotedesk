@@ -8983,6 +8983,51 @@ mod test {
         assert_eq!(refused_at_the_end_of_a_saver(true).await, [true, false]);
     }
 
+    // This computer, with or without a connection, for so many seconds.
+    async fn time_passes(seconds: f32) {
+        hbb_common::sleep(seconds).await;
+    }
+
+    async fn somebody_works_here() {
+        screen(true, false);
+        // Longer than anything that another test saw is remembered.
+        time_passes(3.5).await;
+    }
+
+    // A screen saver comes and goes while nobody is connected (RD-26). Then somebody connects, and
+    // once more when it is long over: without the second one, a refusal that never ends would look
+    // right too.
+    async fn answers_after_a_saver_without_a_connection(
+        terminal: bool,
+    ) -> [Result<(), String>; 2] {
+        somebody_works_here().await;
+        screen(false, true);
+        time_passes(1.0).await;
+        screen(true, false);
+        let mut answers = [Ok(()), Ok(())];
+        for (k, wait) in [(0, 0.0), (1, 3.5)] {
+            time_passes(wait).await;
+            answers[k] = if terminal {
+                answer_to_a_terminal(Some(true), "").await
+            } else {
+                answer_to_a_file_connection(Some(true)).await
+            };
+        }
+        answers
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_without_a_connection_then_no_files() {
+        let answers = answers_after_a_saver_without_a_connection(false).await;
+        assert_eq!(answers, [Err(LOCKED_TEXT.to_owned()), Ok(())]);
+    }
+
+    #[tokio::test]
+    async fn remotedesk_saver_without_a_connection_then_no_terminal() {
+        let answers = answers_after_a_saver_without_a_connection(true).await;
+        assert!(answers[0].is_err() && answers[1].is_ok(), "{answers:?}");
+    }
+
     // Two files are fetched one after the other and the screen is locked during the first one.
     #[tokio::test]
     async fn remotedesk_files_a_running_copy_ends_well_and_the_next_one_is_refused() {
