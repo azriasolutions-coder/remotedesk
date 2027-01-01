@@ -4352,21 +4352,33 @@ TextDirection directionOfTexts() => directionOfLanguage(
 
 TextDirection directionOfLanguage(
     {required String chosen, required String ofTheComputer}) {
-  return TextDirection.ltr;
+  // The same rule by which the program picks the texts, see `resolve_lang` in src/lang.rs.
+  final language = (chosen.isEmpty ? ofTheComputer : chosen)
+      .toLowerCase()
+      .split(RegExp('[-_.]'))
+      .first;
+  return const ['he', 'iw', 'ar', 'fa', 'ur'].contains(language)
+      ? TextDirection.rtl
+      : TextDirection.ltr;
 }
 
 // RemoteDesk: for what does not follow the language, such as the picture of the other computer.
-Widget alwaysLeftToRight(Widget child) => child;
+Widget alwaysLeftToRight(Widget child) =>
+    Directionality(textDirection: TextDirection.ltr, child: child);
 
 // RemoteDesk: the areas at the edges of a window are built in a row from left to right. They stay
 // at their sides, and the window between them keeps its direction.
 Widget edgesKeepTheirSides(
         BuildContext context, Widget window, Widget Function(Widget) edges) =>
-    edges(window);
+    alwaysLeftToRight(edges(Directionality(
+        textDirection: Directionality.of(context), child: window)));
 
 // RemoteDesk: only for showing, never for copying. From right to left "440 343 062" would be seen
 // as "062 343 440", and "7@office" as "office@7".
-String keepOrder(String text) => text;
+// The two signs around it are not drawn: what stands between them has an order of its own.
+String keepOrder(String text) => directionOfTexts() == TextDirection.rtl
+    ? '\u2066$text\u2069'
+    : text;
 
 // RemoteDesk: the terms page sits next to the privacy page.
 String remoteDeskTermsUrl() =>
