@@ -2596,6 +2596,16 @@ impl Connection<'_> {
         !self.lr.os_login.username.trim().is_empty()
     }
 
+    /// Nobody has signed in to Windows since it started, so there is no user for a terminal.
+    #[cfg(any(windows, test))]
+    fn is_nobody_signed_in() -> bool {
+        #[cfg(test)]
+        let nobody = test::is_nobody_signed_in();
+        #[cfg(not(test))]
+        let nobody = crate::platform::is_prelogin();
+        nobody
+    }
+
     /// Says it in a window of the other side, once for a series of requests.
     async fn tell_it_is_locked(&mut self) {
         const PAUSE: Duration = Duration::from_secs(3);
@@ -3233,11 +3243,8 @@ impl Connection<'_> {
                 return false;
             }
 
-            #[cfg(target_os = "windows")]
-            if self.terminal
-                && lr.os_login.username.trim().is_empty()
-                && crate::platform::is_prelogin()
-            {
+            #[cfg(any(windows, test))]
+            if self.terminal && !self.terminal_signed_in() && Self::is_nobody_signed_in() {
                 self.send_login_error(
                     "No active console user logged on, please connect and logon first.",
                 )
@@ -8435,6 +8442,7 @@ mod test {
         static SCREEN_SAVER: std::cell::Cell<Option<bool>> = std::cell::Cell::new(Some(false));
         // `None` = somebody watched all the time and never saw a screen saver.
         static MEMORY: std::cell::RefCell<Option<saver_watch::Memory>> = Default::default();
+        static NOBODY_SIGNED_IN: std::cell::Cell<bool> = Default::default();
     }
 
     pub(super) fn count_a_lock() {
@@ -8459,6 +8467,10 @@ mod test {
 
     pub(super) fn screen_open() -> Option<bool> {
         SCREEN_OPEN.with(|x| x.get())
+    }
+
+    pub(super) fn is_nobody_signed_in() -> bool {
+        NOBODY_SIGNED_IN.with(|x| x.get())
     }
 
     fn now() -> u64 {
@@ -8701,6 +8713,83 @@ mod test {
     #[tokio::test]
     async fn remotedesk_files_control_connection_with_an_open_screen() {
         assert_eq!(answer_to_a_file_connection(Some(true)).await, Ok(()));
+    }
+
+    // Asks for a terminal like the program of the other side: it waits for the question of this
+    // computer and sends the password in answer to it. Only the permission is given by the test.
+    async fn answer_to_a_login(right_password: bool, nobody_signed_in: bool) -> Result<(), String> {
+        use hbb_common::{protobuf::Enum, rendezvous_proto::control_permissions::Permission};
+        let _serial = UNAUTHORIZED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        NOBODY_SIGNED_IN.with(|x| x.set(nobody_signed_in));
+        screen(true, false);
+        let prepare: Prepare = Box::new(|conn| {
+            let mut allowed = ControlPermissions::new();
+            allowed.permissions = 2 << (Permission::terminal.value() * 2);
+            conn.control_permissions = Some(allowed);
+            // The user of the terminal, see `answer_to_a_terminal`.
+            conn.terminal_user_token = Some(TerminalUserToken::SelfUser);
+        });
+        let (session, mut controller, _held) = start_session(prepare).await;
+        let question = loop {
+            let mut message = next_message(&mut controller).await;
+            if message.has_hash() {
+                break message.take_hash();
+            }
+        };
+        let mut password = password::temporary_password();
+        assert!(!password.is_empty());
+        if !right_password {
+            password.push('x');
+        }
+        let sha256 = |a: &[u8], b: &str| {
+            let mut hasher = Sha256::new();
+            hasher.update(a);
+            hasher.update(b.as_bytes());
+            hasher.finalize()
+        };
+        let salted = sha256(password.as_bytes(), &question.salt);
+        let mut login = LoginRequest::new();
+        login.my_id = format!("peer-{right_password}-{nobody_signed_in}");
+        login.username = "127.0.0.1".to_owned();
+        login.password = sha256(&salted[..], &question.challenge).to_vec().into();
+        login.set_terminal(Default::default());
+        let mut message = Message::new();
+        message.set_login_request(login);
+        controller.send(&message).await.unwrap();
+        let answer = loop {
+            let mut message = next_message(&mut controller).await;
+            if message.has_login_response() {
+                break message.take_login_response();
+            }
+        };
+        drop(controller);
+        assert!(hbb_common::timeout(20_000, session).await.is_ok());
+        NOBODY_SIGNED_IN.with(|x| x.set(false));
+        if answer.has_peer_info() {
+            Ok(())
+        } else {
+            Err(answer.error().to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn remotedesk_nobody_signed_in_is_not_told_before_the_password() {
+        let answer = answer_to_a_login(false, true).await;
+        assert_eq!(answer, Err(crate::client::LOGIN_MSG_PASSWORD_WRONG.to_owned()));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_nobody_control_signed_in_is_told_after_the_password() {
+        let answer = answer_to_a_login(true, true).await;
+        let text = "No active console user logged on, please connect and logon first.";
+        assert_eq!(answer, Err(text.to_owned()));
+    }
+
+    #[tokio::test]
+    async fn remotedesk_nobody_control_a_terminal_when_somebody_is_signed_in() {
+        assert_eq!(answer_to_a_login(true, false).await, Ok(()));
+        let wrong = crate::client::LOGIN_MSG_PASSWORD_WRONG.to_owned();
+        assert_eq!(answer_to_a_login(false, false).await, Err(wrong));
     }
 
     // A terminal reaches every file (RD-14), so it needs an open screen too, unless it signed in to
