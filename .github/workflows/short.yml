@@ -1,0 +1,86 @@
+# TEST ONLY, branch test/windows-installer. One question, on Windows Server and on Windows 11: is each new connection for files or for a terminal refused
+# from the start of the screen saver until the sign-in? Shares no step with the long test of the saver in rdtest.yml. Publishes nothing. Starts on [short] in the commit message
+name: TEST screen saver, short
+on:
+  push:
+    branches: ["test/**"]
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a"
+  GH_TOKEN: ${{ github.token }}
+  PYTHONIOENCODING: utf-8
+  PYTHONUTF8: "1"
+  RD_HOST: rs.remotedesk.co.il
+  RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
+jobs:
+  file:
+    if: contains(github.event.head_commit.message, '[short]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - id: w
+        run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+  host:
+    needs: file
+    strategy: { fail-fast: false, matrix: { who: [short, short11] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
+    runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
+      - run: python .github/rdtest/host.py install
+      - run: python .github/rdtest/host.py seal ${{ matrix.who }} && python .github/rdtest/clean.py creds
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "creds-${{ matrix.who }}", path: creds, retention-days: 1 }
+      - run: python .github/rdtest/short.py
+      - if: always()
+        run: cat out/results.txt
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out
+      - if: always() && steps.clean.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if a line failed or was not run, or if a program did not reach its last line
+        if: always()
+        run: python .github/rdtest/verdict.py
+  from:
+    needs: file
+    strategy: { fail-fast: false, matrix: { who: [short, short11] } }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/\n/res/remotedesk/", sparse-checkout-cone-mode: false }
+      - run: pip install -q pynacl pillow pywinauto pyperclip && gh run download $BUILD_RUN -R $GITHUB_REPOSITORY -n remotedesk-1.5.5-windows-x64 -D exe && sha256sum exe/* && test "$(sha256sum exe/*.exe | grep -c "^$FILE")" = 2
+      - run: cd .github/rdtest && python -c "import common,os; os.chdir('../..'); common.genkey(os.environ['WHO'])"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "pub-${{ matrix.who }}", path: "pub/${{ matrix.who }}", retention-days: 1 }
+      - run: cd .github/rdtest && python -c "import common,os,sys; os.chdir('../..'); sys.exit(0 if common.fetch('creds-'+os.environ['WHO'],'creds',1800) else 1)"
+      - run: python .github/rdtest/short_from.py
+      - if: always()
+        run: cat out/results.txt; mkdir -p done; echo ok > done/x
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out done
+      - if: always() && steps.clean.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "done-${{ matrix.who }}", path: done, retention-days: 1 }
+      - if: always() && steps.clean.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "evidence-${{ matrix.who }}", path: out, retention-days: 7 }
+      - name: red if a line failed or was not run, or if a program did not reach its last line
+        if: always()
+        run: python .github/rdtest/verdict.py

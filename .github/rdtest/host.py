@@ -105,7 +105,9 @@ def install():
     if final and os.environ.get("WHO") in ("android", "win11"):
         try: gui_install()
         except Exception as e: print("window install:", e)
-        [time.sleep(5) for _ in range(36) if not svc()]; result("installed from the window", bool(svc()), svc()[:12])
+        u = time.time()
+        while not svc() and time.time() - u < 900: time.sleep(5)  # asked 36 times before, also when it was there long ago: on Windows 11 one question takes 20 s, so the line below said 980 s
+        result("installed from the window", bool(svc()), svc()[:12])
     if not svc(): subprocess.run(["exe\\RemoteDesk-install.exe", "--silent-install"], timeout=240)
     while time.time() - t < 150 and not svc().startswith("Running"): time.sleep(2)
     s = svc(); result("service running, automatic, our name", s.startswith("Running|Auto|") and "RemoteDesk Service" in s and EXE in s, s + " | after %ds" % (time.time() - t))
@@ -140,9 +142,9 @@ def install():
     cfg = "".join(open(f, encoding="utf8", errors="replace").read() for f in glob.glob(CFG + "/config/RemoteDesk.toml"))
     result("password is not stored as plain text", pw not in cfg, "")
     # off by default, as shipped. Without it every terminal would be refused for this reason and not for the lock
-    if os.environ.get("WHO") in PC + POINTS + SAVER: sh([EXE, "--option", "enable-terminal", "Y"]); time.sleep(3); o = sh([EXE, "--option", "enable-terminal"])[1].strip(); result("terminal switched on for this test", o == "Y", o)
-    if os.environ.get("WHO") in PC + POINTS + SAVER: result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
-    if os.environ.get("WHO") in PC + POINTS + SAVER:
+    if os.environ.get("WHO") in PC + POINTS + SAVER + SHORT: sh([EXE, "--option", "enable-terminal", "Y"]); time.sleep(3); o = sh([EXE, "--option", "enable-terminal"])[1].strip(); result("terminal switched on for this test", o == "Y", o)
+    if os.environ.get("WHO") in PC + POINTS + SAVER + SHORT: result("test computer set to lock like Windows 11 (no Ctrl+Alt+Del first)", sh(["reg", "add", r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", "/v", "DisableCAD", "/t", "REG_DWORD", "/d", "1", "/f"])[0] == 0, "")
+    if os.environ.get("WHO") in PC + POINTS + SAVER + SHORT:
         k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"; print(sh('reg query "%s"' % k)[1]); print(sh(r'reg query "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\LogonUI"')[1])
         for n, v in (("dontdisplaylastusername", 0), ("DontDisplayLockedUserId", 1), ("HideFastUserSwitching", 0)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw)
@@ -231,7 +233,7 @@ def judge_saver(ev, log):
     for text, name, ran in (("Connection for files refused", "a new connection for files", "new window for files"), ("Connection for a terminal refused", "a new terminal", "new terminal"), ("Request for files refused", "a request in a window for files opened before it", "long file"), ("Request for a terminal refused", "a command in a terminal opened before it", "command in the old terminal")):
         k = [x for x in times(log, text) if at(x).get("saver") and not at(x).get("locked")]; judged("screen saver: %s was refused, written by this computer while the saver ran" % name, bool(k), "%d such lines while it ran, %d in all" % (len(k), len(times(log, text))), ran)
     ok, size = whole("~/rd-long-*.bin"); had = next((e["v"] for e in ev if e["kind"] == "long"), None); judged("screen saver: the copy that ran ended well", ok and had is not None and had < 80_000_000, "when the saver was started %s bytes were here, at the end %d of 80000000" % (had, size), "long file")
-    late = glob.glob(os.path.expanduser("~/rd-late-*")); judged("screen saver: nothing of the next file came", size > 0 and not late, [os.path.basename(x) for x in late], "next file", True); typed("screen saver", "after: terminal", behind="command in the old terminal", saver="new terminal"); judged("before the screen saver: a command typed in the terminal ran here", os.path.isdir("C:/Users/Public/rd-term-before"), "", "before: terminal")
+    late = glob.glob(os.path.expanduser("~/rd-late-*")); judged("screen saver: nothing of the next file came", not late, [os.path.basename(x) for x in late], ("long file", "next file"), True); typed("screen saver", "after: terminal", behind="command in the old terminal", saver="new terminal"); judged("before the screen saver: a command typed in the terminal ran here", os.path.isdir("C:/Users/Public/rd-term-before"), "", "before: terminal")
     # Windows 11 did say "open" in between (31.12). The program stays closed for 3 s after it last saw a saver, and it looks once a second
     E = ends(L); seen = [x for x in E if x["locked"] and x["pause_ms"] <= 25]; free = [x for x in E if x["open_ms"] > 0]
     judged("between the end of the screen saver and the lock Windows never says for longer than 1 s that the computer is open", len(seen) >= 10 and all(x["open_ms"] <= 1000 for x in E), "%d ends, %d of them read without a pause, open in between: %d times, longest %.0f ms; longest pause between two readings %.0f ms" % (len(E), len(seen), len(free), max([x["open_ms"] for x in E] or [0]), max([x["pause_ms"] for x in E] or [0])), "ten ends")

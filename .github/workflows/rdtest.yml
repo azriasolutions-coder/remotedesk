@@ -18,7 +18,7 @@ env:
 jobs:
   build:
     # the file itself is built by its own run on branch build-9. It is started by hand once the compile step and the unit tests in next.yml are green
-    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]') || contains(github.event.head_commit.message, '[saver]')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
@@ -51,8 +51,8 @@ jobs:
           echo "run=${r%% *}" >> $GITHUB_OUTPUT; echo "file=$(cat sums)" >> $GITHUB_OUTPUT
   host:
     needs: build
-    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]')
-    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[core]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[phone]') && contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\",\"saver\",\"saver11\",\"android\"]' || contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\",\"saver\",\"saver11\"]' || '[\"android\"]') }}" } }
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]') || contains(github.event.head_commit.message, '[saver]')
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[saver]') && '[\"saver\",\"saver11\"]' || contains(github.event.head_commit.message, '[core]') && '[\"win\",\"win11\",\"android\"]' || contains(github.event.head_commit.message, '[phone]') && contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\",\"saver\",\"saver11\",\"android\"]' || contains(github.event.head_commit.message, '[pc]') && '[\"win\",\"win11\",\"points\",\"points11\",\"saver\",\"saver11\"]' || '[\"android\"]') }}" } }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 100
     env: { HOLD_MIN: "60", WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.build.outputs.run }}", FILE: "${{ needs.build.outputs.file }}" }
@@ -87,8 +87,8 @@ jobs:
         run: python .github/rdtest/verdict.py
   win:
     needs: build
-    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[pc]')
-    strategy: { fail-fast: false, matrix: { who: [win, win11, points, points11, saver, saver11] } }
+    if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[pc]') || contains(github.event.head_commit.message, '[saver]')
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[saver]') && '[\"saver\",\"saver11\"]' || '[\"win\",\"win11\",\"points\",\"points11\",\"saver\",\"saver11\"]') }}" } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.build.outputs.run }}", FILE: "${{ needs.build.outputs.file }}" }
     runs-on: windows-2022
     timeout-minutes: 100

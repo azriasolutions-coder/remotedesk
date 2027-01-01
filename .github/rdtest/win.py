@@ -360,11 +360,12 @@ def comes(tag):
 def saver():
     # a screen saver that asks for the sign-in. Windows itself says "not locked" while it runs (RD-23). The same connection has to work before it and after the sign-in:
     # otherwise a refusal that never ends would look right too. What the service answered and when the saver ran is written on the other computer
+    # both files are there before any window opens: the window for files shows the list from the moment it was opened, a file made later is never in it (01.01)
+    for n, x in (("long", os.urandom(80_000_000)), ("late", os.urandom(200_000))): open(os.path.expanduser("~/rd-%s-%s.bin" % (n, hashlib.sha256(x).hexdigest()[:16])), "wb").write(x)
     def before_files(): ok, names = comes("before"); result("before the screen saver: the file of the other computer comes over and is identical", ok, names)
     def before_terminal(): subprocess.Popen([EXE, "--terminal", D["id"], "--password", D["pw"]]); time.sleep(25); probe(); ok = command("before"); shot("terminal-before"); result("before the screen saver: a command could be typed in the terminal", ok, "")
     def long_file():
         # over there the saver starts as soon as the first part of this file is there. The running copy may end, then the program asks for the list again by itself and is refused: that window is closed first
-        for n, x in (("long", os.urandom(80_000_000)), ("late", os.urandom(200_000))): open(os.path.expanduser("~/rd-%s-%s.bin" % (n, hashlib.sha256(x).hexdigest()[:16])), "wb").write(x)
         if not front(True): files_window()
         ok = send_file("rd-long", "long"); own = told(240); shot("long-sent"); result("screen saver: the long file was sent, and when it had ended the window for files was refused and said why", ok and own, "sent: %s, refused and closed again: %s" % (ok, own)); return ok
     def next_one():
@@ -446,5 +447,6 @@ def pc():
     step("lock", lock, after=["passwords"]); step("locked: files, English", locked_files, "en", EN, after=["lock"]); step("locked: files, Hebrew", locked_files, "he", HE, after=["lock"]); step("locked: terminal", locked_terminal, after=["lock"]); step("locked: screen", locked_screen, after=["lock"])
     step("opened", opened, after=["lock"]); step("terminal", open_terminal, after=["passwords"]); step("locked in the middle", middle, after=["passwords"]); step("opened after the middle", again, after=["locked in the middle"])
     kill(); open("out/client-log.txt", "w", encoding="utf8").write("\n".join(l for l in clog().splitlines() if re.search(r"relay|direct|punch|connected|password|login|error", l, re.I)).replace(D["id"], "<id>").replace(D["pw"], "***"))
-MODE = (sys.argv + ["pc"])[1]; begin("win.py " + MODE)
-{"limit_a": limit_a, "limit_b": limit_b, "restart_a": restart_a, "restart_b": restart_b, "points": points, "saver": saver, "pc": pc}[MODE](); kill(); finish("win.py " + MODE)
+if __name__ == "__main__":  # short_from.py uses the helpers only
+    MODE = (sys.argv + ["pc"])[1]; begin("win.py " + MODE)
+    {"limit_a": limit_a, "limit_b": limit_b, "restart_a": restart_a, "restart_b": restart_b, "points": points, "saver": saver, "pc": pc}[MODE](); kill(); finish("win.py " + MODE)

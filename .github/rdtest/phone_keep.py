@@ -1,8 +1,8 @@
 # TEST ONLY. The phone keeps the password of a computer: sealed on the disk, opened with the screen lock of the phone, never in the former way.
 # Two-factor is on at the computer. The files of the app are read as root of the emulator. Only their form is printed, never what is in them.
-# 01.01: what the phone tells about its windows has no titles and no names of fields ("Password required" is not in it, "Remember password" and "OK" are). So each window is known by a text that was
-# really seen there, and the picture of the computer by its many colours: the pattern of alone.py has about 500, no other picture of the phone had more than 53 (41 pictures, keyboards and windows too)
-import hashlib, hmac, base64, html, io, json, os, re, struct, subprocess, time
+# 01.01: what the phone tells about its windows leaves out some titles ("Wrong password", "Connection error") and the names of fields. So each window is known by a text that was really seen there,
+# and the picture of the computer by its many colours: the pattern of alone.py has about 500, no other picture of the phone had more than 53 (41 pictures, keyboards and windows too)
+import hashlib, hmac, base64, html, io, json, os, re, struct, subprocess, time, tomllib
 from common import *
 from PIL import Image, ImageChops
 D = unseal("keep"); N = [0]; U = [0]; LIST = [True]; P = "com.azriasolutions.remotedesk"; HOME = "/data/data/" + P; PIN = "2580"; os.makedirs("out/screens", exist_ok=True)
@@ -91,9 +91,14 @@ def kept():
     # the form in which each secret lies on the disk: nothing, sealed with the key of the phone's lock ("sealed"), or the former way ("former")
     o = {}; form = lambda b: "nothing" if not b else "sealed" if b.startswith(b"ks1:") else "former" if b.startswith(b"00") else "OPEN TEXT" if D["pw"].encode() in b else "other"
     for f in adb("shell", "find %s -path '*peers*' -name '*.toml'" % HOME).split():
-        t = adb("exec-out", "cat", f); m = re.search(r"(?m)^password = \[([\d,\s]*)\]", t); b = bytes(int(x) for x in m[1].replace("\n", " ").split(",") if x.strip()) if m else b""
-        o["password"] = form(b); m = re.search(r"(?m)^\"?trusted[\w-]*\"? = ['\"](.+)['\"]", t)
-        if m: o["trusted device"] = form(bytes(json.loads(m[1].replace('\\"', '"')).get("ciphertext", [])))
+        for n in range(3):
+            # read as the program reads it: the entry of the trusted phone has quotes within quotes
+            try: c = tomllib.loads(adb("exec-out", "cat", f)); d = c.get("trusted_device_v2"); d = bytes(json.loads(d)["ciphertext"]) if d else None; break
+            except (ValueError, KeyError, TypeError) as e:
+                if n == 2: raise CannotJudge("the file of this computer on the phone could not be read: %s: %s" % (type(e).__name__, e))
+                time.sleep(2)
+        o["password"] = form(bytes(c.get("password", [])))
+        if d is not None: o["trusted device"] = form(d)
     o["key file"] = "there" if "saved_secrets.key" in adb("shell", "ls %s/no_backup" % HOME) else "none"
     o["open text anywhere"] = [x.replace(HOME, "") for x in adb("shell", "grep -rlF '%s' %s" % (D["pw"], HOME)).split() if x.startswith(HOME)]; return o
 def apk(d): return [os.path.join(d, f) for f in os.listdir(d) if f.endswith(".apk")][0]

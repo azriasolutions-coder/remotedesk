@@ -2,7 +2,7 @@
 import ast, base64, json, os, re, secrets, shutil, subprocess, sys, time, traceback, types
 RUN, REPO = os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_REPOSITORY", "")
 FAILED, KNOWN = [], []
-PC, POINTS, SAVER = ("win", "win11"), ("points", "points11"), ("saver", "saver11")
+PC, POINTS, SAVER, SHORT = ("win", "win11"), ("points", "points11"), ("saver", "saver11"), ("short", "short11")
 def sh(cmd, timeout=120):
     r = subprocess.run(cmd, capture_output=True, timeout=timeout, shell=isinstance(cmd, str))
     return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()
@@ -36,6 +36,7 @@ def result(name, ok, evidence=""):
 # A step that breaks off is reported and the next one begins. Every line a step could have said and did not is written down as NOT RUN, which is red, so that nothing is lost in silence
 SAID, DONE, STEPS = [], {}, {}
 class CannotJudge(Exception): "the test does not know what it sees, or what this step begins with is not there. That says nothing about the program: its lines are NOT RUN, with this reason"
+def known(name, why): SAID.append(name); note("KNOWN", name, why)  # red for a reason that is known and ruled on, for one file of the program only. The judge names it and does not count it as red
 def not_run(name, why): FAILED.append("not run: " + name); SAID.append(name); note("NOT RUN", name, why)
 def shape(a, fmt=False):
     # how the name of a line looks: (to read, as a pattern). What is only known at run time stands for any text
