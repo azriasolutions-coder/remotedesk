@@ -1,5 +1,5 @@
 # TEST ONLY. The short pair, the other computer: one question only, is each NEW connection for files or for a terminal refused from the start of the screen saver until the sign-in?
-# short.py on the controlled computer counts the savers. 1: this side asks through its windows. 2: ended from here, over the connection. 3 and 4: ended at the computer
+# short.py on the controlled computer counts the savers. 1: this side asks through its windows. 2: ended from here, over the connection. 3, 4 and 5: ended at the computer
 from win import *
 ASKED = []
 def refused(kind, k):
@@ -27,5 +27,5 @@ begin("short_from.py"); BOTH = ["before: files", "before: terminal"]
 step("signed on", signed_on); step("before: files", before_files, after=["signed on"]); step("before: terminal", before_terminal, after=["signed on"])
 step("saver", start_it, after=BOTH); step("files", files_refused, after=["saver"]); step("terminals", terminals_refused, after=["saver"]); step("opened", opened, after=["saver"])
 step("after: files", after_files, after=["opened"]); step("after: terminal", after_terminal, after=["opened"])
-step("second saver", ended_from_here, after=["opened"]); step("third saver", ended_over_there, 3, after=["second saver"]); step("fourth saver", ended_over_there, 4, after=["third saver"])
+step("second saver", ended_from_here, after=["opened"]); step("third saver", ended_over_there, 3, after=["second saver"]); step("fourth saver", ended_over_there, 4, after=["third saver"]); step("fifth saver", ended_over_there, 5, after=["fourth saver"])
 kill(); finish("short_from.py")

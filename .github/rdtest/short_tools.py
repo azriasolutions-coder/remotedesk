@@ -35,10 +35,10 @@ def parts(b):
         o.append((t >> 3, v))
     return o
 def framed(b): n = len(b); k = 1 if n <= 0x3F else 2 if n <= 0x3FFF else 3 if n <= 0x3FFFFF else 4; return (n << 2 | k - 1).to_bytes(k, "little") + b
-HASH, LOGIN, ANSWER = 9, 7, 8
+HASH, LOGIN, ANSWER, PICTURE, MOUSE = 9, 7, 8, 6, 10
 def request(kind, d, salt, challenge):
     proof = hashlib.sha256(hashlib.sha256(d["pw"].encode() + salt).digest() + challenge).digest()
-    what = part(7, part(1, b"C:\\Users\\Public")) if kind == "files" else part(16, b"")
+    what = {"files": part(7, part(1, b"C:\\Users\\Public")), "terminal": part(16, b""), "screen": b""}[kind]
     return part(LOGIN, part(1, d["id"].encode()) + part(2, proof) + part(4, b"short") + part(5, b"small client") + what + num(10 << 3) + num(secrets.randbits(62)) + part(11, VERSION) + part(13, b"Windows"))
 class Line:
     # one connection, opened and not signed in yet
@@ -70,3 +70,42 @@ def ask(kind, d, line=None):
     except Exception as e: return "no answer: %s %s" % (type(e).__name__, e), []
     finally:
         if line: line.close()
+class Screen(Line):
+    # a connection for the screen. said: what the program answered. pictures: how many have come
+    def __init__(s, d, line=None):
+        if line: s.__dict__.update(line.__dict__)
+        else: super().__init__()
+        s.pictures = 0; s.s.sendall(framed(request("screen", d, s.salt, s.challenge))); a = dict(parts(s.until(ANSWER))); s.said = "let in" if 2 in a else a.get(1, b"no words").decode("utf8", "replace")
+    def listen(s, seconds):
+        # takes what comes in this time. False: the program hung up
+        end = time.perf_counter() + seconds
+        while time.perf_counter() < end:
+            s.s.settimeout(max(end - time.perf_counter(), .005))
+            try: m = s.message()
+            except TimeoutError: return True  # what came so far stays in s.b
+            except (EOFError, OSError): return False
+            s.pictures += sum(n == PICTURE for n, _ in m)
+        return True
+    def click(s, x, y):
+        # move, press, let go, as the window of the program sends it
+        signed = lambda n: num(n * 2 if n >= 0 else -n * 2 - 1); at = num(2 << 3) + signed(x) + num(3 << 3) + signed(y)
+        for what in (0, 1 << 3 | 1, 1 << 3 | 2): s.s.sendall(framed(part(MOUSE, num(1 << 3) + num(what) + at)))
+def open_screen(d, line=None):
+    try: return Screen(d, line)
+    except Exception as e: print("no connection for the screen:", type(e).__name__, e, flush=True)
+def may_stop_programs_of_the_system():
+    # the right of an administrator to do so has to be switched on first
+    A, K = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True); K.GetCurrentProcess.restype = wintypes.HANDLE
+    class Right(ctypes.Structure): _fields_ = [("n", wintypes.DWORD), ("low", wintypes.DWORD), ("high", wintypes.LONG), ("on", wintypes.DWORD)]
+    r, h = Right(1, 0, 0, 2), wintypes.HANDLE(); A.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p]; A.LookupPrivilegeValueW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p]
+    A.AdjustTokenPrivileges.argtypes = [wintypes.HANDLE, wintypes.BOOL, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    return bool(A.OpenProcessToken(K.GetCurrentProcess(), 0x28, ctypes.byref(h)) and A.LookupPrivilegeValueW(None, "SeDebugPrivilege", ctypes.addressof(r) + 4) and A.AdjustTokenPrivileges(h, False, ctypes.byref(r), 0, None, None)) and ctypes.get_last_error() == 0
+def stand_still(pid, seconds, meanwhile=lambda: None):
+    # one program stands still for so long, as on a computer that is busy beyond measure. Returns how long it really was, in seconds, and the moment in which it went on
+    K, N = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll"); K.OpenProcess.restype = wintypes.HANDLE; h = wintypes.HANDLE(K.OpenProcess(0x0800, False, int(pid)))
+    if not h: raise OSError("no right to stop the program: %d" % ctypes.get_last_error())
+    t = time.time(); a = N.NtSuspendProcess(h)
+    try: meanwhile(); time.sleep(max(0, seconds - (time.time() - t)))
+    finally: b = N.NtResumeProcess(h)
+    if a or b: raise OSError("it did not stand still: %s %s" % (a, b))
+    return time.time() - t, time.time()

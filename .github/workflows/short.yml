@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a"
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -18,13 +18,13 @@ jobs:
   file:
     if: contains(github.event.head_commit.message, '[short]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 160
     outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
       - id: w
-        run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+        run: MINUTES=150 bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   host:
     needs: file
     strategy: { fail-fast: false, matrix: { who: [short, short11] } }

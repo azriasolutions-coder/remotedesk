@@ -10,15 +10,26 @@ env:
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
-  BUILD_RUN: "52698946849"
-  FILE: "2b98cc44e0b0782229a1f94385207026"
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72" # branch build-10
   RD_HOST: rs.remotedesk.co.il
   RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
 jobs:
-  host:
+  file:
     if: contains(github.event.head_commit.message, '[nobody]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - if: contains(github.event.head_commit.message, '[in-turn]')
+        run: bash .github/rdtest/turn.sh
+      - id: w
+        run: MINUTES=150 bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+  host:
+    needs: file
     strategy: { fail-fast: false, matrix: { who: [ours, ours11] } }
-    env: { WHO: "${{ matrix.who }}" }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
     runs-on: "${{ contains(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -32,7 +43,7 @@ jobs:
           want=$(gh release view 1.5.5 -R rustdesk/rustdesk --json assets --jq '.assets[]|select(.name=="rustdesk-1.5.5-x86_64.exe")|.digest')
           got="sha256:$(sha256sum exe/up.exe | cut -d' ' -f1)"; echo "published $want, downloaded $got"; test "$want" = "$got"
       - run: python .github/rdtest/nobody.py prepare
-      - run: python .github/rdtest/nobody.py seal
+      - run: python .github/rdtest/nobody.py seal && python .github/rdtest/clean.py creds
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "creds-${{ matrix.who }}", path: "creds", retention-days: 1 }
       - if: endsWith(matrix.who, 'boot')
@@ -42,16 +53,20 @@ jobs:
       - run: python .github/rdtest/nobody.py leave
       - if: always()
         run: cat out/results.txt; mkdir -p done; echo ok > done/x
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   from:
-    if: contains(github.event.head_commit.message, '[nobody]')
+    needs: file
     strategy: { fail-fast: false, matrix: { who: [ours, ours11] } }
-    env: { WHO: "${{ matrix.who }}" }
+    env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ needs.file.outputs.run }}", FILE: "${{ needs.file.outputs.file }}" }
     runs-on: windows-2022
     timeout-minutes: 60
     defaults: { run: { shell: bash } }
@@ -69,12 +84,16 @@ jobs:
       - run: python .github/rdtest/nobody_from.py b
       - if: always()
         run: cat out/results.txt; mkdir -p done; echo ok > done/x
-      - if: always()
+      - name: no secret of this run is in what goes up
+        if: always()
+        id: clean
+        run: python .github/rdtest/clean.py out done
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "done-${{ matrix.who }}", path: done, retention-days: 1 }
-      - if: always()
+      - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-from-${{ matrix.who }}", path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py

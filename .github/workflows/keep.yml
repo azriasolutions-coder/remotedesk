@@ -7,9 +7,9 @@ permissions:
   contents: read
   actions: read
 env:
-  PHONE: "753236254b5ea453bf056cca2d72e633403e74d1" # branch phone-9
+  PHONE: "7fe7dd6f3b2835bf3d97f880db57d60ae4ba5e0d" # branch phone-10
   GLUE: "ba7dab100cfde9ef3c359eb6d3a7d7de9a0e31f0" # the commit that puts the sealing to use. Without it the tests must fail
-  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a" # the Windows file
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72" # the Windows file
   STORE_APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
@@ -80,11 +80,13 @@ jobs:
     needs: [seal, pages]
     if: ${{ !failure() && !cancelled() && (contains(github.event.head_commit.message, '[keep]') || contains(github.event.head_commit.message, '[keep-phone]')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 270
+    timeout-minutes: 340
     outputs: { win: "${{ steps.w.outputs.run }}", sum: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
+      - if: contains(github.event.head_commit.message, '[in-turn]')
+        run: bash .github/rdtest/turn.sh
       - id: p
         run: MINUTES=100 bash .github/rdtest/built.sh remotedesk-android.yml "$PHONE" remotedesk-1.5.5-aarch64-apk && mv built built-phone
       - id: w

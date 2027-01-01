@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a"
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -16,7 +16,7 @@ env:
   RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
 jobs:
   file:
-    # [alone]: the two pairs that count, at the same time as the other tests. [alone-all]: also "out" and "old", and those wait until the other tests are over
+    # [alone]: the two pairs that count, at the same time as the other tests. [alone-all]: also "out" and "old", and those wait until the other tests are over. [in-turn]: wait for them too
     if: contains(github.event.head_commit.message, '[alone]') || contains(github.event.head_commit.message, '[alone-all]')
     runs-on: ubuntu-24.04
     timeout-minutes: 330
@@ -24,10 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
-      - if: contains(github.event.head_commit.message, '[alone-all]')
+      - if: contains(github.event.head_commit.message, '[alone-all]') || contains(github.event.head_commit.message, '[in-turn]')
         run: bash .github/rdtest/turn.sh
       - id: w
-        run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
+        run: MINUTES=150 bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   host:
     needs: file
     strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[alone-all]') && '[\"alone\",\"alone11\",\"out\",\"out11\",\"old\"]' || '[\"alone\",\"alone11\"]') }}" } }

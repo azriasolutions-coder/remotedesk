@@ -1,4 +1,4 @@
-# TEST ONLY, branch test/windows-installer. Unit tests of branch build-9: green with each fix, red without it. Builds no program and publishes nothing.
+# TEST ONLY, branch test/windows-installer. Unit tests of branch build-10: green with each fix, red without it. Builds no program and publishes nothing.
 name: TEST changes for the next build
 on:
   push:
@@ -7,15 +7,14 @@ permissions:
   contents: read
   actions: read
 env:
-  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a" # branch build-9
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72" # branch build-10
+  # commits of build-10 that hold only tests. At each of them exactly its own tests must fail: 2, 6, 1, 8 and 4
+  TESTS_ALONE: "33671587d49d" # the screen saver is remembered also while nobody is connected
+  TESTS_UNKNOWN: "ed9917426d10" # what is not known about a screen saver counts as closed
+  TESTS_NOBODY: "6fdd56a6b744" # that nobody is signed in is told only after the right password
+  TESTS_WINDOWS: "6fbd3a08cf7c" # windows with Hebrew texts are laid out from right to left
+  TESTS_ORDER: "1c1a592be229" # what people compare by eye keeps its order
   FIX_LOCK: "cbfc5edfc4c224572300beeddda71cc2f3998a1a" # RD-10, the computer locks after every ending
-  FIX_FILES: "a551f4fb4643fa7e065ab96d783c65f1e797b487" # RD-13, no files behind the lock
-  FIX_TERMINAL: "3fab600a2e3c2659877dba0ce26b12cbfac89c5a" # RD-14, no terminal behind the lock without a user of Windows
-  FIX_SAVER: "d3bb2bb725fa7ff7d0c161d96b86ea1284b8201a" # RD-23, a running screen saver counts as locked. Only Windows compiles it, here it is only taken out
-  FIX_REQUESTS: "4890c9c072bd06bfb3dcf58a2fa3342c51269ff6" # RD-20, no new command in a terminal that was opened before the lock
-  FIX_TELL: "324ff7a77687ac0f5ca71a2dfab4e40e3ccafab3" # its own line in the log when Windows does not answer
-  FIX_MOMENT: "cab675c815812bf3a96e75b63ece07461bd9117a" # RD-23, closed until 3 seconds after a screen saver was last seen
-  TESTS_MOMENT: "d6c271950e852eaf2e84e062fffcb7440f406c16" # its two tests, in the way when the older commits are taken out
   FIX_TYPING: "b17505027a251efe300a1117a89cd68fe0cff1d1" # replaced letters on the phone keyboard
 jobs:
   connection:
@@ -26,7 +25,7 @@ jobs:
     env: { VCPKG_BINARY_SOURCES: "clear", VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d", RUN: "cargo test --locked --lib --features unix-file-copy-paste", EXPECT: "python3 test-branch/.github/rdtest/expect.py" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 20 }
+        with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 40 }
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, path: test-branch, sparse-checkout: .github }
       - name: what can be read in the source, every ending and the phone's backup
@@ -48,32 +47,71 @@ jobs:
         id: gate
         run: |
           $RUN -- remotedesk > now.txt 2>&1 || true; tail -60 now.txt
-          $EXPECT now.txt 28
+          $EXPECT now.txt 42
+      - name: only the tests, a saver while nobody is connected, 2 of 30 must fail
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          git checkout -q $TESTS_ALONE && git log -1 --format="%h %s"
+          $RUN -- remotedesk --test-threads=1 > alone.txt 2>&1 || true; grep -E "^test |panicked|^error" alone.txt || true; git checkout -q $SOURCE
+          $EXPECT alone.txt 30 "remotedesk_saver_without_"
+      - name: only the tests, what is not known counts as closed, 6 of 39 must fail
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          git checkout -q $TESTS_UNKNOWN && git log -1 --format="%h %s"
+          $RUN -- remotedesk > unknown.txt 2>&1 || true; grep -E "^test |panicked|^error" unknown.txt || true; git checkout -q $SOURCE
+          $EXPECT unknown.txt 39 "remotedesk_saver_memory_(?!control)"
+      - name: only the tests, a terminal while nobody is signed in, 1 of 42 must fail
+        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+        run: |
+          git checkout -q $TESTS_NOBODY && git log -1 --format="%h %s"
+          $RUN -- remotedesk > nobody.txt 2>&1 || true; grep -E "^test |panicked|^error" nobody.txt || true; git checkout -q $SOURCE
+          $EXPECT nobody.txt 42 "remotedesk_nobody_signed_in_"
       - name: without the fix for the lock, the four endings must fail and the controls must pass
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
           git show $FIX_LOCK | git apply -R && git diff --stat
           $RUN -- remotedesk > lock.txt 2>&1 || true; grep -E "^test |panicked|the computer stayed|^error" lock.txt || true; git checkout -q -- src
-          $EXPECT lock.txt 28 "remotedesk_lock_when_"
-      - name: without the seconds after a screen saver, their two tests must fail and the others must pass
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+          $EXPECT lock.txt 42 "remotedesk_lock_when_"
+  windows:
+    # the direction of the windows, and what people compare by eye in them
+    if: contains(github.event.head_commit.message, '[locks]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: "${{ github.token }}", T: test/window_direction_test.dart, EXPECT: "python3 test-branch/.github/rdtest/expect_flutter.py" }
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 40 }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with: { persist-credentials: false, path: test-branch, sparse-checkout: .github }
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with: { channel: stable, flutter-version: "3.24.5" }
+      - name: the bridge file of a finished build with the same interface, and the packages
         run: |
-          git show $FIX_MOMENT | git apply -R && git diff --stat
-          $RUN -- remotedesk > moment.txt 2>&1 || true; grep -E "^test |panicked|^error" moment.txt || true; git checkout -q -- src
-          $EXPECT moment.txt 28 "remotedesk_saver_"
-      - name: without the rule for a terminal that is already open, its test must fail and the controls must pass
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+          (cd "$(dirname "$(dirname "$(which flutter)")")" && git apply "$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff")
+          gh run download 53048401742 -R $GITHUB_REPOSITORY -n bridge-artifact -D . && ls flutter/lib/generated_bridge.dart
+          cd flutter && flutter pub get --enforce-lockfile | tail -3
+      - name: the changed pages have no error
         run: |
-          # the seconds after a screen saver stand on it, so they go with it
-          git show $FIX_MOMENT | git apply -R && git show $FIX_REQUESTS | git apply -R && git diff --stat
-          $RUN -- remotedesk > requests.txt 2>&1 || true; grep -E "^test |panicked|^error" requests.txt || true; git checkout -q -- src
-          $EXPECT requests.txt 28 "remotedesk_(terminal_no_request|saver_)"
-      - name: without the rule for files and for a terminal, everything behind the lock must fail and the controls must pass
-        if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
+          cd flutter && dart analyze lib/common.dart lib/main.dart lib/desktop $T > ../analyze.txt 2>&1 || true
+          tail -3 ../analyze.txt; ! grep -E "^ *error " ../analyze.txt && grep -qE "issues? found" ../analyze.txt
+      - name: all 21 tests pass on the code of the new build
+        if: ${{ !cancelled() }}
         run: |
-          for c in $FIX_MOMENT $TESTS_MOMENT $FIX_TELL $FIX_REQUESTS $FIX_SAVER $FIX_TERMINAL $FIX_FILES; do git show $c | git apply -R || exit 1; done; git diff --stat
-          $RUN -- remotedesk > files.txt 2>&1 || true; grep -E "^test |panicked|^error" files.txt || true; git checkout -q -- src
-          $EXPECT files.txt 25 "remotedesk_(files_(no_|a_running)|terminal_(not_|no_))"
+          (cd flutter && flutter test --no-pub --machine --timeout 60s $T) > now.txt 2> now-err.txt || true; tail -5 now-err.txt
+          $EXPECT now.txt 21
+      - name: only the tests, the direction of the windows, 8 of 15 must fail
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q $TESTS_WINDOWS && git log -1 --format="%h %s"
+          (cd flutter && flutter test --no-pub --machine --timeout 60s $T) > direction.txt 2> direction-err.txt || true; tail -5 direction-err.txt; git checkout -q $SOURCE
+          $EXPECT direction.txt 15 "^direction: "
+      - name: only the tests, what people compare by eye, 4 of 21 must fail
+        if: ${{ !cancelled() }}
+        run: |
+          git checkout -q $TESTS_ORDER && git log -1 --format="%h %s"
+          (cd flutter && flutter test --no-pub --machine --timeout 60s $T) > order.txt 2> order-err.txt || true; tail -5 order-err.txt; git checkout -q $SOURCE
+          $EXPECT order.txt 21 "^direction: (each line of a fingerprint|the fingerprint in the settings|the name in the approval window|no hidden signs)"
   typing:
     # what the phone sends when its keyboard replaces letters that were typed before
     if: contains(github.event.head_commit.message, '[typing]')
@@ -83,7 +121,7 @@ jobs:
     env: { GH_TOKEN: "${{ github.token }}", T: test/soft_keyboard_utils_test.dart, L: lib/models/soft_keyboard_utils.dart }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-        with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 20 }
+        with: { persist-credentials: false, ref: "${{ env.SOURCE }}", fetch-depth: 40 }
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with: { channel: stable, flutter-version: "3.24.5" }
       - run: |

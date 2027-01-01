@@ -23,6 +23,8 @@ def prepare():
         if i: break
         time.sleep(3)
     mask(i or "none"); pw = "".join(secrets.choice(ab) for _ in range(17)) + "7aZ"; mask(pw); result("password set", "Done" in sh([EXE, "--password", pw], 90)[1], "ID found: %s" % bool(i))
+    # off by default, as shipped. Without it every terminal would be refused for this reason
+    sh([EXE, "--option", "enable-terminal", "Y"]); time.sleep(3); o = sh([EXE, "--option", "enable-terminal"])[1].strip(); result("terminal switched on for this test", o == "Y", o)
     k = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
     for n, v in (("DisableCAD", 1), ("dontdisplaylastusername", 0), ("HideFastUserSwitching", 0)): sh('reg add "%s" /v %s /t REG_DWORD /d %d /f' % (k, n, v))
     osw = "Aa1" + "".join(secrets.choice(ab) for _ in range(13)); mask(osw); result("throwaway Windows password", sh(["net", "user", os.environ["USERNAME"], osw])[0] == 0, "")

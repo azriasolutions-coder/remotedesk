@@ -7,17 +7,17 @@ permissions:
   contents: read
   actions: read
 env:
-  # branch build-9. The job "build" waits for its Windows file and hands on the run and the SHA-256: the tests stop if another file arrives
-  SOURCE: "cab675c815812bf3a96e75b63ece07461bd9117a"
+  # branch build-10. The job "build" waits for its Windows file and hands on the run and the SHA-256: the tests stop if another file arrives
+  SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72"
   FINAL: "1"
-  PHONE: "753236254b5ea453bf056cca2d72e633403e74d1" # branch phone-9. The phone test waits for its build
+  PHONE: "7fe7dd6f3b2835bf3d97f880db57d60ae4ba5e0d" # branch phone-10. The phone test waits for its build
   APK_FIXED: "1"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
 jobs:
   build:
-    # the file itself is built by its own run on branch build-9. It is started by hand once the compile step and the unit tests in next.yml are green
+    # the file itself is built by its own run on branch build-10. It is started by hand once the compile step and the unit tests in next.yml are green
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]') || contains(github.event.head_commit.message, '[pc]') || contains(github.event.head_commit.message, '[saver]')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -40,7 +40,7 @@ jobs:
             r=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/remotedesk-windows.yml/runs?head_sha=$SOURCE&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status) \(.conclusion)"' 2>/dev/null) || r="no answer"; echo "$(date -u +%T) gate: $g, build: $r"
             case "$r" in
               *" completed success") break;;
-              *" completed "*) echo "the build failed"; exit 1;;
+              *" completed "*) echo "NO TEST WAS RUN: the build of this commit failed"; exit 1;;
               null*) if [ $i -gt 60 ]; then echo "the build was not started"; exit 1; fi;;
             esac
             sleep 60

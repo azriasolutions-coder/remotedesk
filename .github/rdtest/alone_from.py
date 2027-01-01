@@ -59,7 +59,8 @@ def alone():
         t, gone, n = time.time(), None, None
         while time.time() - t < 1500 and n is None:
             a = enter()
-            if a != "accepted" and gone is None: gone = int(time.time() - t); shot("gone")
+            # only its own word counts: on Windows 11 the code was asked once more while the screen was being taken away, which was no "gone" yet (01.01)
+            if a == "unknown" and gone is None and "Remote desktop is offline" in " ".join(texts()): gone = int(time.time() - t); shot("gone")
             elif a == "accepted" and gone is not None: n = int(time.time() - t)
             else: time.sleep(6)
         shot("nobody-signed-in"); result("nobody signed in: gone while the network was away, then reachable with password and code", n is not None, "gone after %ss, back after %ss" % (gone, n)); return n is not None
