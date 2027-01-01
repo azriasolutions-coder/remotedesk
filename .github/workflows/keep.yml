@@ -10,6 +10,7 @@ env:
   PHONE: "7fe7dd6f3b2835bf3d97f880db57d60ae4ba5e0d" # branch phone-10
   GLUE: "ba7dab100cfde9ef3c359eb6d3a7d7de9a0e31f0" # the commit that puts the sealing to use. Without it the tests must fail
   SOURCE: "75d5070f085f5de0e01a068f75ba5912c8156b72" # the Windows file
+  BASE: "cab675c815812bf3a96e75b63ece07461bd9117a" # the last commit that the phone and the Windows branch share, for the comparison of the settings
   STORE_APK_RUN: "52377835044"
   GH_TOKEN: ${{ github.token }}
   PYTHONIOENCODING: utf-8
@@ -54,7 +55,7 @@ jobs:
         if: ${{ !cancelled() && steps.gate.outcome == 'success' }}
         run: |
           $RUN -- config:: --test-threads=1 > all.txt 2>&1 || true; tail -15 all.txt; grep -E "^test .*FAILED" all.txt > after.txt || true
-          git checkout -q ${{ env.SOURCE }} -- libs src; $RUN -- config:: --test-threads=1 > base.txt 2>&1 || true; grep -E "^test .*FAILED" base.txt > before.txt || true; git checkout -q ${{ env.PHONE }} -- libs src
+          git checkout -q ${{ env.BASE }} -- libs src; $RUN -- config:: --test-threads=1 > base.txt 2>&1 || true; grep -E "^test .*FAILED" base.txt > before.txt || true; git checkout -q ${{ env.PHONE }} -- libs src
           grep -q "^test result" all.txt && grep -q "^test result" base.txt; echo "failed before the change:"; cat before.txt; echo "failed after:"; cat after.txt; diff <(sort before.txt) <(sort after.txt)
   pages:
     if: contains(github.event.head_commit.message, '[keep]')
