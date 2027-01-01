@@ -226,14 +226,18 @@ class _ViewCameraTabPageState extends State<ViewCameraTabPage> {
                 )));
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
-        : Obx(() => SubWindowDragToResizeArea(
-              key: contentKey,
-              child: tabWidget,
-              // Specially configured for a better resize area and remote control.
-              childPadding: kDragToResizeAreaPadding,
-              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-              enableResizeEdges: subWindowManagerEnableResizeEdges,
-              windowId: stateGlobal.windowId,
+        : Obx(() => edgesKeepTheirSides(
+              context,
+              tabWidget,
+              (window) => SubWindowDragToResizeArea(
+                key: contentKey,
+                child: window,
+                // Specially configured for a better resize area and remote control.
+                childPadding: kDragToResizeAreaPadding,
+                resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+                enableResizeEdges: subWindowManagerEnableResizeEdges,
+                windowId: stateGlobal.windowId,
+              ),
             ));
   }
 

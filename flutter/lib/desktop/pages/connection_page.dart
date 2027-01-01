@@ -472,6 +472,7 @@ class _ConnectionPageState extends State<ConnectionPage>
                                   horizontal: 15, vertical: 13)),
                           controller: fieldTextEditingController,
                           inputFormatters: [IDTextInputFormatter()],
+                          textDirection: TextDirection.ltr,
                           onChanged: (v) {
                             _idController.id = v;
                           },

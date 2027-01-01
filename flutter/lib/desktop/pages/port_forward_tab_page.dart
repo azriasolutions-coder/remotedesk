@@ -130,11 +130,15 @@ class _PortForwardTabPageState extends State<PortForwardTabPage> {
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(
-            () => SubWindowDragToResizeArea(
-              child: tabWidget,
-              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-              enableResizeEdges: subWindowManagerEnableResizeEdges,
-              windowId: stateGlobal.windowId,
+            () => edgesKeepTheirSides(
+              context,
+              tabWidget,
+              (window) => SubWindowDragToResizeArea(
+                child: window,
+                resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+                enableResizeEdges: subWindowManagerEnableResizeEdges,
+                windowId: stateGlobal.windowId,
+              ),
             ),
           );
   }

@@ -761,11 +761,15 @@ class _TerminalTabPageState extends State<TerminalTabPage> {
             ));
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
-        : SubWindowDragToResizeArea(
-            child: tabWidget,
-            resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-            enableResizeEdges: subWindowManagerEnableResizeEdges,
-            windowId: stateGlobal.windowId,
+        : edgesKeepTheirSides(
+            context,
+            tabWidget,
+            (window) => SubWindowDragToResizeArea(
+              child: window,
+              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+              enableResizeEdges: subWindowManagerEnableResizeEdges,
+              windowId: stateGlobal.windowId,
+            ),
           );
   }
 

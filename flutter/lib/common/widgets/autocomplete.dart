@@ -357,10 +357,11 @@ class AutocompletePeerTileState extends State<AutocompletePeerTile> {
                                                         8, widget.peer.online),
                                                     Expanded(
                                                         child: Text(
-                                                      widget.peer.alias.isEmpty
+                                                      keepOrder(widget
+                                                              .peer.alias.isEmpty
                                                           ? formatID(
                                                               widget.peer.id)
-                                                          : widget.peer.alias,
+                                                          : widget.peer.alias),
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                       style: Theme.of(context)
@@ -386,7 +387,7 @@ class AutocompletePeerTileState extends State<AutocompletePeerTile> {
                                               Align(
                                                 alignment: Alignment.centerLeft,
                                                 child: Text(
-                                                  name,
+                                                  keepOrder(name),
                                                   style: greyStyle,
                                                   textAlign: TextAlign.start,
                                                   overflow:

@@ -478,9 +478,9 @@ class _ViewCameraPageState extends State<ViewCameraPage>
             QualityMonitor(_ffi.qualityMonitorModel), null, null),
       ),
     );
-    return Stack(
+    return alwaysLeftToRight(Stack(
       children: paints,
-    );
+    ));
   }
 
   @override

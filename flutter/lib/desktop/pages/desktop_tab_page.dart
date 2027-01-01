@@ -109,10 +109,14 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
         : Obx(
-            () => DragToResizeArea(
-              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-              enableResizeEdges: windowManagerEnableResizeEdges,
-              child: tabWidget,
+            () => edgesKeepTheirSides(
+              context,
+              tabWidget,
+              (window) => DragToResizeArea(
+                resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+                enableResizeEdges: windowManagerEnableResizeEdges,
+                child: window,
+              ),
             ),
           );
   }

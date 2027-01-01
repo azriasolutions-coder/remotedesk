@@ -4345,6 +4345,29 @@ String remoteDeskPrivacyUrl() {
       : kRemoteDeskPrivacyUrl;
 }
 
+// RemoteDesk: the direction of the language in which `translate` gives the texts.
+// Nothing else knows it: the windows do not ask the computer, and do not learn what was chosen here.
+TextDirection directionOfTexts() => directionOfLanguage(
+    chosen: bind.mainGetLocalOption(key: kCommConfKeyLang), ofTheComputer: localeName);
+
+TextDirection directionOfLanguage(
+    {required String chosen, required String ofTheComputer}) {
+  return TextDirection.ltr;
+}
+
+// RemoteDesk: for what does not follow the language, such as the picture of the other computer.
+Widget alwaysLeftToRight(Widget child) => child;
+
+// RemoteDesk: the areas at the edges of a window are built in a row from left to right. They stay
+// at their sides, and the window between them keeps its direction.
+Widget edgesKeepTheirSides(
+        BuildContext context, Widget window, Widget Function(Widget) edges) =>
+    edges(window);
+
+// RemoteDesk: only for showing, never for copying. From right to left "440 343 062" would be seen
+// as "062 343 440", and "7@office" as "office@7".
+String keepOrder(String text) => text;
+
 // RemoteDesk: the terms page sits next to the privacy page.
 String remoteDeskTermsUrl() =>
     remoteDeskPrivacyUrl().replaceFirst('privacy.html', 'terms.html');
@@ -4361,7 +4384,7 @@ void showOpenSourceLicenses() {
                     const TextStyle(decoration: TextDecoration.underline))));
     return CustomAlertDialog(
       title: const Text('Open source licenses'),
-      content: Column(
+      content: alwaysLeftToRight(Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -4375,7 +4398,7 @@ void showOpenSourceLicenses() {
             link('Source code of this app', kRemoteDeskSourceUrl),
             link('Original project', kRemoteDeskUpstreamUrl),
             link('License text', 'https://www.gnu.org/licenses/agpl-3.0.html'),
-          ]),
+          ])),
       actions: [dialogButton('OK', onPressed: () => close())],
       onCancel: () => close(),
     );

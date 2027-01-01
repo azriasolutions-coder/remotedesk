@@ -555,6 +555,7 @@ class _AddressBookState extends State<AddressBook> {
                     input: Obx(() => TextField(
                           controller: idController,
                           inputFormatters: [IDTextInputFormatter()],
+                          textDirection: TextDirection.ltr,
                           decoration: InputDecoration(
                               labelText: stateGlobal.isPortrait.isFalse
                                   ? null

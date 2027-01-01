@@ -42,13 +42,17 @@ class _InstallPageState extends State<InstallPage> {
 
   @override
   Widget build(BuildContext context) {
-    return DragToResizeArea(
-      resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-      enableResizeEdges: windowManagerEnableResizeEdges,
-      child: Container(
+    return edgesKeepTheirSides(
+      context,
+      Container(
         child: Scaffold(
             backgroundColor: Theme.of(context).colorScheme.background,
             body: DesktopTab(controller: tabController)),
+      ),
+      (window) => DragToResizeArea(
+        resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+        enableResizeEdges: windowManagerEnableResizeEdges,
+        child: window,
       ),
     );
   }

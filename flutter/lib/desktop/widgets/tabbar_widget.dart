@@ -1103,7 +1103,7 @@ class _TabState extends State<_Tab> with RestorationMixin {
             child: Text(
               widget.tabType == DesktopTabType.main
                   ? translate(widget.label.value)
-                  : widget.label.value,
+                  : keepOrder(widget.label.value),
               textAlign: TextAlign.center,
               style: TextStyle(
                   color: isSelected

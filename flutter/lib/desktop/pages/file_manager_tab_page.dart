@@ -131,11 +131,15 @@ class _FileManagerTabPageState extends State<FileManagerTabPage> {
             ));
     return isMacOS || kUseCompatibleUiMode
         ? tabWidget
-        : SubWindowDragToResizeArea(
-            child: tabWidget,
-            resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
-            enableResizeEdges: subWindowManagerEnableResizeEdges,
-            windowId: stateGlobal.windowId,
+        : edgesKeepTheirSides(
+            context,
+            tabWidget,
+            (window) => SubWindowDragToResizeArea(
+              child: window,
+              resizeEdgeSize: stateGlobal.resizeEdgeSize.value,
+              enableResizeEdges: subWindowManagerEnableResizeEdges,
+              windowId: stateGlobal.windowId,
+            ),
           );
   }
 

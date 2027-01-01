@@ -354,10 +354,16 @@ void _runApp(
   String title,
   Widget home,
   ThemeMode themeMode,
-) {
+) =>
+    runApp(windowApp(title, home, themeMode));
+
+/// Every window but the main one.
+@visibleForTesting
+Widget windowApp(String title, Widget home, ThemeMode themeMode) {
   final botToastBuilder = BotToastInit();
-  runApp(RefreshWrapper(
+  return RefreshWrapper(
     builder: (context) => GetMaterialApp(
+      textDirection: directionOfTexts(),
       navigatorKey: globalKey,
       debugShowCheckedModeBanner: false,
       title: title,
@@ -381,7 +387,7 @@ void _runApp(
         return child;
       },
     ),
-  ));
+  );
 }
 
 void runInstallPage() async {
@@ -493,6 +499,8 @@ class _AppState extends State<App> with WidgetsBindingObserver {
           ChangeNotifierProvider.value(value: gFFI.peerTabModel),
         ],
         child: GetMaterialApp(
+          // The phone stays as it is until it was tried there.
+          textDirection: isDesktop ? directionOfTexts() : null,
           navigatorKey: globalKey,
           debugShowCheckedModeBanner: false,
           title: isWeb

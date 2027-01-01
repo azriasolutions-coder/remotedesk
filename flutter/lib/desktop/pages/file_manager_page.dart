@@ -167,7 +167,9 @@ class _FileManagerPageState extends State<FileManagerPage>
       OverlayEntry(builder: (_) {
         return willPopScope(Scaffold(
           backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-          body: Row(
+          // Two computers side by side, with names, sizes and dates: this computer stays on the
+          // left, where the arrows of the buttons say that it is.
+          body: alwaysLeftToRight(Row(
             children: [
               if (!isWeb)
                 Flexible(
@@ -180,7 +182,7 @@ class _FileManagerPageState extends State<FileManagerPage>
                       model.remoteController, _ffi, _mouseFocusScope))),
               Flexible(flex: 2, child: statusList())
             ],
-          ),
+          )),
         ));
       })
     ]);
