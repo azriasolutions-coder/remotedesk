@@ -3,7 +3,8 @@ import sys; STEP = sys.argv.pop(1)
 from win_lib import *
 import base64, hashlib, hmac, json, struct
 from PIL import ImageChops
-LOCKED = "The computer is locked. Unlock its screen first"; ASK = "Verification code"; LINE = []; GUESS = []; CODES = []
+os.makedirs("done", exist_ok=True); STEPS["file"] = "done/steps.json"
+LOCKED = "The computer is locked. Unlock its screen first"; NOBODY = "No active console user logged on"; ASK = "Verification code"; LINE = []; GUESS = []; CODES = []
 def code(shift=0):
     h = hmac.new(base64.b32decode(D["totp"]), struct.pack(">Q", int(time.time()) // 30 + shift), hashlib.sha1).digest(); o = h[19] & 15; return "%06d" % ((struct.unpack(">I", h[o:o + 4])[0] & 0x7fffffff) % 10 ** 6)
 def wrong_code():
@@ -12,7 +13,7 @@ def answer(wait=25):
     t = time.time(); texts(); bar = lambda s: re.search("(Show|Hide) toolbar", s) and not re.search("Login error|Password required|Wrong|1 minute later|Too many|%s" % ASK, s)
     while time.time() - t < wait:
         s = " ".join(texts())
-        for sign, a in ((LOCKED, "locked"), (ASK, "code"), ("Wrong password", "wrong"), ("1 minute later", "minute"), ("Too many wrong", "total")):
+        for sign, a in ((LOCKED, "locked"), (NOBODY, "nobody"), (ASK, "code"), ("Wrong password", "wrong"), ("1 minute later", "minute"), ("Too many wrong", "total")):
             if sign in s: return a
         if bar(s):
             time.sleep(3)
@@ -49,24 +50,49 @@ def before():
     a = enter(bad()); result("a wrong password is refused and no code is asked", a == "wrong" and not LINE[-1][4], a); reads(texts())
     a = enter(c="stop"); shot("code-asked"); result("the right password alone is not enough: the code is asked", a == "code", a)
     a = enter(c=wrong_code()); shot("code-wrong"); result("a wrong code is refused", a == "code", a)
-    a = enter(); shot("in"); result("password and code: accepted", a == "accepted" and LINE[-1][4], a); kill(); os.makedirs("ready", exist_ok=True); json.dump(CODES, open("ready/codes.json", "w")); sys.exit(0 if a == "accepted" else 1)
+    a = enter(); shot("in"); result("password and code: accepted", a == "accepted" and LINE[-1][4], a); kill(); os.makedirs("ready", exist_ok=True); json.dump(CODES, open("ready/codes.json", "w")); a == "accepted" and finish("alone_from.py a"); sys.exit(0 if a == "accepted" else 1)
 def alone():
-    n = reach(900); shot("nobody-signed-in"); result("nobody signed in: reachable with password and code", n is not None, "after %ss" % n)
-    if n is None: return
-    a = enter(bad()); result("nobody signed in: a wrong password is refused", a == "wrong", a); a = enter(c=wrong_code()); result("nobody signed in: a wrong code is refused", a == "code", a)
-    for how, name in (("--file-transfer", "files"), ("--terminal", "terminal")): a = enter(how=how); shot("refused" + how); result("nobody signed in: %s are refused and the reason is shown" % name, a == "locked", a)
-    a = enter(); ok = a == "accepted" and sign_in(); result("signed in to Windows from this computer", ok, a); was = grab(); t = time.time(); told = None
-    # the other computer signs the user out by itself about two minutes after the sign-in. This window stays open meanwhile
-    while time.time() - t < 230:
-        time.sleep(5); told = told or next((x[:120] for x in texts() if re.search("rror|reset|closed|ended|lost", x)), None)
-        if told or PAGE and changed(PAGE[-1], grab()) < .6: time.sleep(10); break
-    print("the sign-in page came back, or a message, after", int(time.time() - t), "s", flush=True)
-    shot("after-sign-out"); s = answer(8); result("the user signed out while this window was connected (information)", None, "message: %s, window now: %s, part of the picture that is another one: %.2f" % (told, s, changed(was, grab()))); t = time.time()
-    while time.time() - t < 860: enter(); kill(); time.sleep(5)
-    print("quiet from", time.strftime("%H:%M:%S"), flush=True); time.sleep(1200); a = enter(); shot("after-quiet"); result("20 minutes without any connection, nobody signed in: reachable at the first try", a == "accepted", a)
-    centre(); time.sleep(900); shot("after-standing-still"); s = answer(8); x = grab(); keyboard.send_keys("{SPACE}"); time.sleep(6); keyboard.send_keys("a"); time.sleep(4); y = grab(); shot("after-standing-still-key"); result("a window that stood still for 15 minutes is still alive: the picture answers to a key", s == "accepted" and ImageChops.difference(x, y).getbbox() is not None, s)
-    a = enter(trust=True); b = enter(); asked = LINE[-1][4]; shot("trusted"); result("this computer was trusted: afterwards the password is enough", a == "accepted" and b == "accepted" and not asked, "%s, then %s, code asked: %s" % (a, b, asked))
-    a = enter(bad()); result("trusted, but a wrong password: refused", a == "wrong", a); GUESS.append(guess())
+    S = {}
+    def reachable():
+        # the other computer first ends everything of ours and takes its own network away, and that begins only after this program has started. Until that was seen and is over, every answer could still
+        # come from the time before (01.01: three steps ran into the time without a network)
+        t, gone, n = time.time(), None, None
+        while time.time() - t < 1500 and n is None:
+            a = enter()
+            if a != "accepted" and gone is None: gone = int(time.time() - t); shot("gone")
+            elif a == "accepted" and gone is not None: n = int(time.time() - t)
+            else: time.sleep(6)
+        shot("nobody-signed-in"); result("nobody signed in: gone while the network was away, then reachable with password and code", n is not None, "gone after %ss, back after %ss" % (gone, n)); return n is not None
+    def wrong_password(): a = enter(bad()); result("nobody signed in: a wrong password is refused", a == "wrong", a)
+    def wrong_two(): a = enter(c=wrong_code()); result("nobody signed in: a wrong code is refused", a == "code" and LINE[-1][4], a)
+    def files(): a = enter(how="--file-transfer"); shot("refused-files"); result("nobody signed in: files are refused and the reason is shown", a == "locked", a)
+    def terminal_(): a = enter(how="--terminal"); shot("refused-terminal"); result("nobody signed in: a terminal is refused and the reason is shown", a in ("locked", "nobody"), a)
+    def signed_in():
+        for _ in range(3):
+            a = enter(); ok = a == "accepted" and sign_in()
+            if ok: break
+        result("signed in to Windows from this computer", ok, a); S["was"] = grab(); return ok
+    def signed_out():
+        # the other computer signs the user out by itself about two minutes after the sign-in. This window stays open meanwhile
+        t = time.time(); said = None
+        while time.time() - t < 230:
+            time.sleep(5); said = said or next((x[:120] for x in texts() if re.search("rror|reset|closed|ended|lost", x)), None)
+            if said or PAGE and changed(PAGE[-1], grab()) < .6: time.sleep(10); break
+        print("the sign-in page came back, or a message, after", int(time.time() - t), "s", flush=True)
+        shot("after-sign-out"); s = answer(8); result("the user signed out while this window was connected (information)", None, "message: %s, window now: %s, part of the picture that is another one: %.2f" % (said, s, changed(S["was"], grab())))
+    def again_and_again():
+        # the other computer ends our service and takes its network away meanwhile. Without a sign-in it waits 25 minutes for one before it goes on
+        t, n = time.time(), 0
+        while time.time() - t < (860 if DONE.get("signed in") else 2460): n += enter() == "accepted"; kill(); time.sleep(5)
+        result("nobody signed in: reached again and again (information)", None, "%d times" % n)
+    def after_quiet(): print("quiet from", time.strftime("%H:%M:%S"), flush=True); time.sleep(1200); a = enter(); shot("after-quiet"); result("20 minutes without any connection, nobody signed in: reachable at the first try", a == "accepted", a); return a == "accepted"
+    def stood_still(): centre(); time.sleep(900); shot("after-standing-still"); s = answer(8); x = grab(); keyboard.send_keys("{SPACE}"); time.sleep(6); keyboard.send_keys("a"); time.sleep(4); y = grab(); shot("after-standing-still-key"); result("a window that stood still for 15 minutes is still alive: the picture answers to a key", s == "accepted" and ImageChops.difference(x, y).getbbox() is not None, s)
+    def trusted():
+        a = enter(trust=True); b = enter(); asked = LINE[-1][4]; shot("trusted"); result("this computer was trusted: afterwards the password is enough", a == "accepted" and b == "accepted" and not asked, "%s, then %s, code asked: %s" % (a, b, asked))
+        a = enter(bad()); result("trusted, but a wrong password: refused", a == "wrong", a)
+    def guesses(): GUESS.append(guess())
+    step("reachable", reachable); step("wrong password", wrong_password); step("wrong code", wrong_two); step("files", files); step("terminal", terminal_); step("signed in", signed_in); step("signed out", signed_out, after=["signed in"]); step("again and again", again_and_again)
+    step("after the quiet", after_quiet); step("stood still", stood_still, after=["after the quiet"]); step("trusted", trusted); step("guessing", guesses)
 def guess():
     # somebody who only knows the ID tries passwords while nobody is at the computer. The service log on the other side is the judge:
     # the window with "Too many wrong attempts" was not read by this program on 29.12 (the pictures show it, the answer was "accepted" and "unknown")
@@ -87,5 +113,5 @@ def out():
     late = [x for x in seen if x != "0"]; result("control: the task of the system can report", "0" in seen, seen)
     if good or late: result("STAND-IN for a start, every user signed out: reachable with password and code", bool(good), "after %ss, reports of the other computer: %s" % (good, seen))
     else: result("every user signed out: cannot be tested here", None, "the test machine sent no report after its last user had gone, so it is not known whether it was still there")
-{"a": before, "b": out if WHO.startswith("out") else alone}[STEP](); kill()
-os.makedirs("done", exist_ok=True); json.dump(LINE, open("done/timeline.json", "w")); json.dump(GUESS, open("done/guess.json", "w")); json.dump(json.load(open("ready/codes.json")) + CODES, open("done/codes.json", "w")); json.dump(LINE, open("out/timeline.json", "w")); print("failed checks:", FAILED)
+begin("alone_from.py " + STEP); {"a": before, "b": out if WHO.startswith("out") else alone}[STEP](); kill()
+json.dump(LINE, open("done/timeline.json", "w")); json.dump(GUESS, open("done/guess.json", "w")); json.dump(json.load(open("ready/codes.json")) + CODES, open("done/codes.json", "w")); json.dump(LINE, open("out/timeline.json", "w")); finish("alone_from.py " + STEP)

@@ -30,6 +30,8 @@ def facts():
     result("this computer: how Windows shuts down and starts (information)", None, ps("$p='HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power'; \"Fast Startup value: $((Get-ItemProperty $p -EA Ignore).HiberbootEnabled)\"; powercfg /a"))
 def prepare_alone():
     prepare(); facts(); d = json.load(open("creds.json")); d["up"] = another_user(); d["totp"] = two_factor(d["id"])
+    # off as shipped. Without it a terminal is refused for that reason and nothing is said about a computer with nobody at it (01.01)
+    sh([EXE, "--option", "enable-terminal", "Y"]); time.sleep(3); o = sh([EXE, "--option", "enable-terminal"])[1].strip(); result("terminal switched on for this test", o == "Y", o)
     # a second start of the service, so that what was set is read from the disk as after a start of the computer
     sh("net stop RemoteDesk"); time.sleep(2); sh("net start RemoteDesk"); time.sleep(10); result("two-factor is still on after the service started again", '"digits":6' in sh([EXE, "--option", "2fa"])[1].replace(" ", ""), ""); json.dump(d, open("creds.json", "w"))
 def net(on):
@@ -48,34 +50,52 @@ def until(what, limit):
     return None, limit
 def nobody_at_the_screen(s): return s[0][0] is not None and not s[0][1] and "%d --server" % s[0][0] in s[1]
 def leave_alone():
-    result("other computer connected with password and code while somebody was signed in", fetch("ready-" + WHO, "ready", 1500), ""); c = console(); print("before:", state(), "\n" + sessions(), flush=True)
-    print("disconnect the screen:", sh("tsdiscon %d" % c[0])); time.sleep(4); net(False); sh("net stop RemoteDesk"); sh("taskkill /F /IM RemoteDesk.exe"); time.sleep(2); left = procs()
-    # like the first minutes after a start: the service manager of Windows starts it, nobody is signed in, the network is not there yet
-    b = sh("sc start RemoteDesk"); mark("started, no network"); s, n = until(nobody_at_the_screen, 60)
-    result("STAND-IN for a start: nothing of ours was left, Windows' service manager started it with nobody signed in at the screen", not left and b[0] == 0 and bool(s), "left before: %s, running after %ss: %s" % (left, n, s)); time.sleep(75); net(True); mark("network there")
-    s, n = until(lambda s: s[0][1] == "rdtest" and s[0][2] == "Active", 1500); result("the user was signed in from the other computer", bool(s), "%s after %ss" % (s, n))
-    if s:
-        time.sleep(120); mark("signing out"); print(sh("logoff %d" % s[0][0])); s, n = until(nobody_at_the_screen, 90); mark("signed out"); result("the user signed out while the other computer was connected: our program moved to the sign-in page by itself", bool(s), "%s after %ss" % (s, n)); time.sleep(200)
-    old = service(); mark("ended by force"); print(sh("taskkill /F /IM RemoteDesk.exe")); s, n = until(lambda s: service().startswith("Running") and nobody_at_the_screen(s), 180); mark("service again"); result("all our processes ended by force with nobody signed in: Windows started the service again", bool(s), "%s, after %ss: %s" % (old, n, s)); time.sleep(200)
-    mark("network away"); net(False); time.sleep(90); net(True); mark("network back"); t, last, asked, bad = time.time(), None, 0, []
-    while time.time() - t < 60 * 100:
-        s = state()
-        if s != last: last = s; print(time.strftime("%H:%M:%S"), s, flush=True)
-        if not service().startswith("Running"): bad.append(time.strftime("%H:%M:%S"))
-        if time.time() - asked > 60:
-            asked = time.time()
-            if "done-" + WHO in artifacts(): break
-        time.sleep(15)
-    result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state())); compare(); guesses(); wrong_codes("done/codes.json")
-    log = host_log_of(); keep = json.load(open("creds.json"))["id"]; open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("session|launch|login|error|desktop|regist|refused|closed|2fa", l, re.I))[-90000:].replace(keep, "<id>"))
+    S = {}
+    def connected(): ok = fetch("ready-" + WHO, "ready", 1500); result("other computer connected with password and code while somebody was signed in", ok, ""); return ok
+    def started():
+        # like the first minutes after a start: the service manager of Windows starts it, nobody is signed in, the network is not there yet
+        c = console(); print("before:", state(), "\n" + sessions(), flush=True); print("disconnect the screen:", sh("tsdiscon %d" % c[0])); time.sleep(4); net(False); sh("net stop RemoteDesk"); sh("taskkill /F /IM RemoteDesk.exe"); time.sleep(2); left = procs()
+        b = sh("sc start RemoteDesk"); mark("started, no network"); s, n = until(nobody_at_the_screen, 60)
+        result("STAND-IN for a start: nothing of ours was left, Windows' service manager started it with nobody signed in at the screen", not left and b[0] == 0 and bool(s), "left before: %s, running after %ss: %s" % (left, n, s)); time.sleep(75); net(True); mark("network there"); return bool(s)
+    def signed_in():
+        s, n = until(lambda s: s[0][1] == "rdtest" and s[0][2] == "Active", 1500); S["in"] = s; result("the user was signed in from the other computer", bool(s), "%s after %ss" % (s, n)); return bool(s)
+    def signed_out(): time.sleep(120); mark("signing out"); print(sh("logoff %d" % S["in"][0][0])); s, n = until(nobody_at_the_screen, 90); mark("signed out"); result("the user signed out while the other computer was connected: our program moved to the sign-in page by itself", bool(s), "%s after %ss" % (s, n)); time.sleep(200)
+    def by_force(): old = service(); mark("ended by force"); print(sh("taskkill /F /IM RemoteDesk.exe")); s, n = until(lambda s: service().startswith("Running") and nobody_at_the_screen(s), 180); mark("service again"); result("all our processes ended by force with nobody signed in: Windows started the service again", bool(s), "%s, after %ss: %s" % (old, n, s)); time.sleep(200)
+    def no_network():
+        mark("network away"); net(False)
+        try: time.sleep(90)
+        finally: net(True); mark("network back")
+    def quiet():
+        t, last, asked, bad = time.time(), None, 0, []
+        while time.time() - t < 60 * 100:
+            s = state()
+            if s != last: last = s; print(time.strftime("%H:%M:%S"), s, flush=True)
+            if not service().startswith("Running"): bad.append(time.strftime("%H:%M:%S"))
+            if time.time() - asked > 60:
+                asked = time.time()
+                if "done-" + WHO in artifacts(): break
+            time.sleep(15)
+        result("the long quiet time: the service ran all the time and nobody signed in", not bad and nobody_at_the_screen(state()), "%s %s" % (bad[:5], state()))
+    def refusals():
+        # a refusal counts only if this computer wrote it too
+        log = host_log_of(); f, t = log.count("Connection for files refused: this computer is locked"), len(re.findall(r"Terminal session-user authorization failed|Connection for a terminal refused", log))
+        line = "nobody signed in: this computer wrote that it refused files"; result(line, f > 0, "%d lines" % f) if f or os.path.exists("done/steps.json") and json.load(open("done/steps.json")).get("files") else not_run(line, "the other side did not ask for files")
+        # cab675c, connection.rs 3254: with nobody signed in the terminal is refused before the password is looked at, and no line is written. For the next build of the program (RD-25), here only said
+        result("nobody signed in: lines about the refused terminal (information, the program writes none: RD-25)", None, t)
+    step("connected", connected); step("started", started, after=["connected"]); step("signed in", signed_in, after=["connected"]); step("signed out", signed_out, after=["signed in"]); step("ended by force", by_force, after=["connected"]); step("network away", no_network, after=["connected"]); step("quiet", quiet, after=["connected"])
+    step("times of both computers", compare); step("refusals", refusals); step("guesses", guesses); step("wrong codes", wrong_codes, "done/codes.json")
+    log = host_log_of(); keep = json.load(open("creds.json"))["id"]; open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("session|launch|login|error|desktop|regist|refused|closed|2fa|terminal", l, re.I))[-90000:].replace(keep, "<id>"))
 def compare():
     # the times of both computers together: when could the other computer really use this one again
-    json.dump(MARK, open("out/marks.json", "w")); ok = fetch("done-" + WHO, "done", 120) and os.path.exists("done/timeline.json"); line = json.load(open("done/timeline.json")) if ok else []; at = {n: t for t, n in MARK}; print("marks:", MARK, "\nother computer:", line, flush=True)
-    if not ok: result("the times of the other computer arrived", False, ""); return
+    json.dump(MARK, open("out/marks.json", "w")); ok = fetch("done-" + WHO, "done", 300) and os.path.exists("done/timeline.json"); line = json.load(open("done/timeline.json")) if ok else []; at = {n: t for t, n in MARK}; print("marks:", MARK, "\nother computer:", line, flush=True)
+    result("the times of the other computer arrived", ok, "%d attempts" % len(line))
     seen = lambda a, b=9e12: [x for x in line if a <= x[0] and x[1] <= b and x[3] == "--connect"]
     for name, text in (("network there", "STAND-IN for a start: reachable once the network was there"), ("signed out", "reachable after the user signed out"), ("service again", "reachable after the service had ended by force"), ("network back", "reachable after the network was away for 90 seconds")):
-        g = [x for x in seen(at.get(name, 9e12)) if x[2] == "accepted"]; s = g and round(g[0][1] - at[name]); result(text, bool(g) and s <= 150, "accepted %s s later, with the two-factor code" % s if g else "never, or the step did not happen")
-    if "network away" in at: x = seen(at["network away"] + 3, at["network back"]); result("control: without the network it was not reachable", bool(x) and all(y[2] != "accepted" for y in x), x)
+        t = at.get(name); tried = t and [x for x in seen(t) if x[0] <= t + 110]; g = [x for x in seen(t or 9e12) if x[2] == "accepted"]; s = round(g[0][1] - t) if g else None
+        if t and tried: result(text, bool(g) and s <= 150, "accepted %s s later, with the two-factor code" % s if g else "never")
+        else: not_run(text, "the other side did not try in these two minutes" if t else "this step did not happen here")
+    x = seen(at.get("network away", 9e12) + 3, at.get("network back", 0)); control = "control: without the network it was not reachable"
+    result(control, all(y[2] != "accepted" for y in x), x) if x else not_run(control, "the other side did not try while the network was away")
 def wrong_codes(path, want=1):
     # RD-22: a wrong code is given only by somebody who has the right password. The version before the repair wrote nothing: the pair "old" has to show that (want=0)
     from datetime import datetime; at = [datetime.strptime(m, "%Y-%m-%d %H:%M:%S.%f %z").timestamp() for m in re.findall(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d\d:\d\d)\][^\n]*Login refused: wrong two-factor code", host_log_of())]
@@ -100,6 +120,8 @@ def sign_everybody_out():
 COLOURS = "import tkinter as t; r = t.Tk(); r.attributes('-fullscreen', True, '-topmost', True); c = t.Canvas(r); c.pack(fill='both', expand=1); w, h = r.winfo_screenwidth() // 24 + 1, r.winfo_screenheight() // 20 + 1; [c.create_rectangle(x * w, y * h, x * w + w, y * h + h, width=0, fill='#%02x%02x%02x' % (x * 10, y * 12, (x * y * 3) % 256)) for x in range(24) for y in range(20)]; r.mainloop()"
 def hold():
     # for the phone: a picture with many colours, so that "the picture is there" can be seen on the phone, and the log of what came in
-    subprocess.Popen([sys.executable, "-c", COLOURS]); ok = fetch("done-" + WHO, "done", 60 * 80); log = host_log_of(); i = json.load(open("creds.json"))["id"]; result("the phone finished", ok, "")
+    subprocess.Popen([sys.executable, "-c", COLOURS]); time.sleep(15); from PIL import ImageGrab
+    n = len({tuple(v >> 4 for v in c) for _, c in ImageGrab.grab().convert("RGB").resize((256, 192), 0).getcolors(99999)}); result("control: the picture with many colours is on the screen here", n > 300, n)
+    ok = fetch("done-" + WHO, "done", 60 * 80); log = host_log_of(); i = json.load(open("creds.json"))["id"]; result("the phone finished", ok, "")
     result("connections that arrived here (information)", None, "%d ended, %d wrong passwords" % (log.count("Connection closed: "), log.count("Login refused: wrong password"))); open("out/host-log.txt", "w", encoding="utf8").write("\n".join(l for l in log.splitlines() if re.search("login|opened|closed|2fa|trusted|refused", l, re.I))[-60000:].replace(i, "<id>"))
-if __name__ == "__main__": {"hold": hold, "prepare": prepare_alone, "seal": lambda: seal_all([WHO]), "leave": old if WHO == "old" else sign_everybody_out if FULL else leave_alone}[sys.argv[1]](); print("failed checks:", FAILED)
+if __name__ == "__main__": f_ = {"hold": hold, "prepare": prepare_alone, "seal": lambda: seal_all([WHO]), "leave": old if WHO == "old" else sign_everybody_out if FULL else leave_alone}; begin("alone.py " + sys.argv[1]); f_[sys.argv[1]](); finish("alone.py " + sys.argv[1])

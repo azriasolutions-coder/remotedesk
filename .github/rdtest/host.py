@@ -178,6 +178,13 @@ def lock_after_a_file():
     import ctypes
     while not glob.glob(os.path.expanduser("~/rd-lockme*")): time.sleep(.5)
     time.sleep(6); print("locked after a file:", ctypes.windll.user32.LockWorkStation(), flush=True)
+THEIRS = {}
+def judged(name, ok, how, ran, nothing=False):
+    # a line about something the other side has to do first. If that step over there did not run to its end, "it is not here" says nothing about our program.
+    # nothing=True: the line is good when nothing came. Without the step it would be good for free
+    missing = [x for x in ((ran,) if isinstance(ran, str) else ran) if not THEIRS.get(x)]
+    if not missing or (ok and not nothing) or (nothing and not ok): result(name, bool(ok), how)
+    else: not_run(name, "on the other side this step did not run to its end: %s. Here: %s" % (", ".join(missing), how))
 def judge(ev, log):
     # the list of the security review, seen from the computer that is controlled
     from datetime import datetime
@@ -187,41 +194,47 @@ def judge(ev, log):
     closed = lambda t, n=60: [l.split("Connection closed: ")[1][:90] for u, l in lines if t - 1 <= u <= t + n and "Connection closed: " in l]
     home = [(e["t"], set(e["v"])) for e in ev if e["kind"] == "home"]; steps = [(t, sorted(b - a), sorted(a - b), away(t) or away(t - 1)) for (_, a), (t, b) in zip(home, home[1:])]
     show = [("behind the lock" if s else "open", "came %s" % a if a else "", "went %s" % g if g else "") for _, a, g, s in steps]
-    result("locked: nothing on the disk of this computer was written, renamed or deleted", bool(home) and any(away(t) for t, _ in desk) and not any(s for *_, s in steps), show)
+    judged("locked: nothing on the disk of this computer was written, renamed or deleted", bool(home) and any(away(t) for t, _ in desk) and not any(s for *_, s in steps), show, "behind the lock", True)
+    no = [t for t in times(log, "Request for files refused: this computer is locked") if away(t)]  # a refusal counts only if this computer wrote it too
+    judged("locked: this computer wrote a refusal for each of the four clicks and for the paste", len(no) >= 5, "%d such lines while it was locked, %d in all" % (len(no), len(times(log, "Request for files refused"))), ("behind the lock", "paste behind the lock"))
     ever = set().union(*(b for _, b in home)) if home else set(); last = home[-1][1] if home else {"?"}
-    result("control, unlocked: the same clicks wrote, renamed and deleted here", any(x.startswith("rd-aft") for x in last) and "rd-keep-new.bin" in ever and not any(x.startswith("rd-keep") for x in last), show)
+    judged("control, unlocked: the same clicks wrote, renamed and deleted here", any(x.startswith("rd-aft") for x in last) and "rd-keep-new.bin" in ever and not any(x.startswith("rd-keep") for x in last), show, "unlocked, the same clicks")
     def after(name, limit):
         t = mark.get(name); u = next((u for u, v in desk if t and u >= t and v != "Default"), None); s = round(u - t, 1) if u else None
         return t, s, s is not None and s <= limit, "locked after %s s, what the service wrote: %s" % (s, closed(t) if t else "the mark did not arrive")
     # the rule of 30 seconds without any answer ends it at the latest. The security review expects about 15 seconds on a direct connection
-    t, s, ok, how = after("cut", 45); admin = [e["v"] for e in ev if e["kind"] == "administrator"]; result("the other side falls silent in the middle of a moving picture: this computer locked itself", ok, "%s, the window in front runs as administrator: %s" % (how, admin))
+    t, s, ok, how = after("cut", 45); admin = [e["v"] for e in ev if e["kind"] == "administrator"]; judged("the other side falls silent in the middle of a moving picture: this computer locked itself", ok, "%s, the window in front runs as administrator: %s" % (how, admin), "silent")
     t, u = mark.get("short cut"), mark.get("short cut over"); text = next((e["t"] for e in ev if e["kind"] == "text" and "back after five" in e["v"]), None)
-    result("the other side was silent for 5 seconds: the session goes on and nothing is locked", bool(t and u and text and t < text < u) and not any(t <= x <= u and v != "Default" for x, v in desk), "typed text arrived %s s after the silence began, connections closed meanwhile: %s" % (round(text - t, 1) if t and text else None, closed(t, 50) if t else "no mark"))
-    result("ordinary end with the option: this computer locked itself", after("ordinary end", 25)[2], after("ordinary end", 25)[3])
+    judged("the other side was silent for 5 seconds: the session goes on and nothing is locked", bool(t and u and text and t < text < u) and not any(t <= x <= u and v != "Default" for x, v in desk), "typed text arrived %s s after the silence began, connections closed meanwhile: %s" % (round(text - t, 1) if t and text else None, closed(t, 50) if t else "no mark"), "silent for 5 seconds")
+    judged("ordinary end with the option: this computer locked itself", after("ordinary end", 25)[2], after("ordinary end", 25)[3], "ordinary end")
 def times(log, text):
     from datetime import datetime; return [datetime.strptime(m, "%Y-%m-%d %H:%M:%S.%f %z").timestamp() for m in re.findall(r"\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ [+-]\d\d:\d\d)\][^\n]*" + re.escape(text), log)]
 def whole(pattern):
     p = glob.glob(os.path.expanduser(pattern)); b = open(p[0], "rb").read() if p else b""; return bool(p) and hashlib.sha256(b).hexdigest()[:16] in p[0], len(b)
-def next_file(who, log, what):
+def next_file(who, log, what, ran):
     # this computer itself has to have refused the next file, at the moment when the other side pressed "Send"
     f = "done/%s/next.json" % who; nx = json.load(open(f)) if os.path.exists(f) else {}; no = times(log, "Request for files refused: this computer is locked"); hit = [round(x - nx["from"]) for x in no if nx and nx["from"] - 2 <= x <= nx["to"] + 2]
-    result(what + ": the next file was really sent, and this computer refused it at that moment", bool(nx.get("chosen") and hit), "sent: %s, refused %s seconds after it, all refusals of this kind: %d" % (nx.get("chosen"), hit, len(no)))
-def typed(shut, name):
-    ran = {n: os.path.isdir("C:/Users/Public/rd-term-" + n) for n in ["open"] + shut}; result("control, unlocked: a command typed in the terminal ran here", ran["open"], ran)
-    for n in shut: result("%s: a command typed in the terminal did not run here (%s)" % (name, n), not ran[n] if ran["open"] or ran[n] else None, ran)
+    judged(what + ": the next file was really sent, and this computer refused it at that moment", bool(nx.get("chosen") and hit), "sent: %s, refused %s seconds after it, all refusals of this kind: %d" % (nx.get("chosen"), hit, len(no)), ran)
+def typed(name, opened, **shut):
+    # shut: the command that must not have run here, and the step of the other side that typed it
+    here = {n: os.path.isdir("C:/Users/Public/rd-term-" + n) for n in ["open", *shut]}; judged("control, unlocked: a command typed in the terminal ran here", here["open"], here, opened)
+    for n, step_ in shut.items():
+        line = "%s: a command typed in the terminal did not run here (%s)" % (name, n)
+        if THEIRS.get(opened) and not here["open"] and not here[n]: result(line, None, "says nothing: no command ran here at all")
+        else: judged(line, not here[n], here, step_, True)
 def judge_saver(ev, log):
     # RD-23, from the readings of states.py: Windows says "not locked" while the saver runs, and in just that time every answer has to be a refusal
     from states import ends
     L = [json.loads(l) for l in open("out/states.jsonl", encoding="utf8")] if os.path.exists("out/states.jsonl") else []; S = [x for x in L if "locked" in x]
     at = lambda t: next((x for x in reversed(S) if x["t"] <= t), {}); on = [x for x in S if x["saver"] and not x["locked"]]; first = on and S[S.index(on[0]) + 1:][:1]
-    result("the screen saver ran, and Windows itself said that the computer was not locked", bool(on), "%d times, the first time for %s s" % (len(on), round(first[0]["t"] - on[0]["t"]) if first else "?"))
-    for text, name in (("Connection for files refused", "a new connection for files"), ("Connection for a terminal refused", "a new terminal"), ("Request for files refused", "a request in a window for files opened before it"), ("Request for a terminal refused", "a command in a terminal opened before it")):
-        k = [x for x in times(log, text) if at(x).get("saver") and not at(x).get("locked")]; result("screen saver: %s was refused, written by this computer while the saver ran" % name, bool(k), "%d such lines while it ran, %d in all" % (len(k), len(times(log, text))))
-    ok, size = whole("~/rd-long-*.bin"); had = next((e["v"] for e in ev if e["kind"] == "long"), None); result("screen saver: the copy that ran ended well", ok and had is not None and had < 80_000_000, "when the saver was started %s bytes were here, at the end %d of 80000000" % (had, size))
-    late = glob.glob(os.path.expanduser("~/rd-late-*")); result("screen saver: nothing of the next file came", size > 0 and not late, [os.path.basename(x) for x in late]); typed(["behind", "saver"], "screen saver"); result("before the screen saver: a command typed in the terminal ran here", os.path.isdir("C:/Users/Public/rd-term-before"), "")
+    judged("the screen saver ran, and Windows itself said that the computer was not locked", bool(on), "%d times, the first time for %s s" % (len(on), round(first[0]["t"] - on[0]["t"]) if first else "?"), "long file")
+    for text, name, ran in (("Connection for files refused", "a new connection for files", "new window for files"), ("Connection for a terminal refused", "a new terminal", "new terminal"), ("Request for files refused", "a request in a window for files opened before it", "long file"), ("Request for a terminal refused", "a command in a terminal opened before it", "command in the old terminal")):
+        k = [x for x in times(log, text) if at(x).get("saver") and not at(x).get("locked")]; judged("screen saver: %s was refused, written by this computer while the saver ran" % name, bool(k), "%d such lines while it ran, %d in all" % (len(k), len(times(log, text))), ran)
+    ok, size = whole("~/rd-long-*.bin"); had = next((e["v"] for e in ev if e["kind"] == "long"), None); judged("screen saver: the copy that ran ended well", ok and had is not None and had < 80_000_000, "when the saver was started %s bytes were here, at the end %d of 80000000" % (had, size), "long file")
+    late = glob.glob(os.path.expanduser("~/rd-late-*")); judged("screen saver: nothing of the next file came", size > 0 and not late, [os.path.basename(x) for x in late], "next file", True); typed("screen saver", "after: terminal", behind="command in the old terminal", saver="new terminal"); judged("before the screen saver: a command typed in the terminal ran here", os.path.isdir("C:/Users/Public/rd-term-before"), "", "before: terminal")
     # Windows 11 did say "open" in between (31.12). The program stays closed for 3 s after it last saw a saver, and it looks once a second
     E = ends(L); seen = [x for x in E if x["locked"] and x["pause_ms"] <= 25]; free = [x for x in E if x["open_ms"] > 0]
-    result("between the end of the screen saver and the lock Windows never says for longer than 1 s that the computer is open", len(seen) >= 10 and all(x["open_ms"] <= 1000 for x in E), "%d ends, %d of them read without a pause, open in between: %d times, longest %.0f ms; longest pause between two readings %.0f ms" % (len(E), len(seen), len(free), max([x["open_ms"] for x in E] or [0]), max([x["pause_ms"] for x in E] or [0])))
+    judged("between the end of the screen saver and the lock Windows never says for longer than 1 s that the computer is open", len(seen) >= 10 and all(x["open_ms"] <= 1000 for x in E), "%d ends, %d of them read without a pause, open in between: %d times, longest %.0f ms; longest pause between two readings %.0f ms" % (len(E), len(seen), len(free), max([x["open_ms"] for x in E] or [0]), max([x["pause_ms"] for x in E] or [0])), "ten ends")
 def serve(who):
     from PIL import ImageGrab
     if {"win", "win11"} & set(who): import threading; threading.Thread(target=lock_in_the_middle, daemon=True).start()
@@ -237,50 +250,61 @@ def serve(who):
             restarted = True; sh("net stop RemoteDesk"); time.sleep(3); sh("net start RemoteDesk"); print("service restarted to clear the block")
         if n % 7 == 0: left -= {w for w in left if "done-" + w in artifacts()}
     result("controllers finished", not left, "still open: %s" % sorted(left))
+    got = {w: fetch("done-" + w, "done/" + w, 300) for w in who}  # first, so that every judge below knows which steps of the other side ran to their end
+    for w in who:
+        if os.path.exists("done/%s/steps.json" % w): THEIRS.update(json.load(open("done/%s/steps.json" % w)))
+    print("steps of the other side:", THEIRS, flush=True)
     ev = [json.loads(l) for l in open("out/target.jsonl", encoding="utf8")] if os.path.exists("out/target.jsonl") else []
     desk = [e["v"] for e in ev if e["kind"] == "desktop"]; osw = json.load(open("creds.json"))["os"]; txt = [e["v"].replace(osw, "<password>") for e in ev if e["kind"] == "text"]
     # the throwaway Windows password must not stay in the evidence, whole or half typed
     part = re.compile("(%s)" % "|".join(re.escape(osw[:k]) for k in range(len(osw), 3, -1)))
     if os.path.exists("out/target.jsonl"): open("out/target.jsonl", "w", encoding="utf8").writelines(json.dumps(dict(e, v=part.sub("<password>", e["v"])) if isinstance(e["v"], str) else e, ensure_ascii=False) + "\n" for e in ev)
-    if set(POINTS) & set(who): judge(ev, host_log())
-    pc = bool({"win", "win11"} & set(who)); nc = len([e for e in ev if e["kind"] == "click"])
-    result("clicks that arrived", None if "limit" in who else nc >= (4 if pc else 1), "%d%s" % (nc, " of 4 sent" if pc else ""))
-    if pc:
-        s = txt[-1] if txt else ""; want = ["auto Hello123", "שלום עולם auto", "relay Hello123", "שלום עולם relay"]; result("English, Hebrew and pasted text arrived in both sessions", all(w in s for w in want) and s.count("שלום עובד") == 2, s)
+    pc = bool({"win", "win11"} & set(who)); nc = len([e for e in ev if e["kind"] == "click"]); log = host_log(); s = txt[-1] if txt else ""
+    def clicks():
+        if pc: judged("clicks that arrived", nc >= 4, "%d of 4 sent" % nc, ("session", "relay"))
+        elif set(POINTS + SAVER) & set(who): judged("clicks that arrived", nc >= 1, nc, "opened")
+        else: result("clicks that arrived", None if "limit" in who else nc >= 1, nc)
+        result("text that arrived", None, s)
+    def typing():
+        want = ["auto Hello123", "שלום עולם auto", "relay Hello123", "שלום עולם relay"]; judged("English, Hebrew and pasted text arrived in both sessions", all(w in s for w in want) and s.count("שלום עובד") == 2, s, ("session", "relay"))
         # a key like Ctrl that stays pressed after a session would change the meaning of the next key or click
         h = [(e["t"], e["v"]) for e in ev if e["kind"] == "held"]; long = [(v, round(u - t, 1)) for (t, v), (u, _) in zip(h, h[1:]) if v and u - t > 3]; result("no Ctrl, Alt, Shift or Windows key stays pressed", not long and not (h and h[-1][1]), "longer than 3 s: %s, last: %s" % (long, h[-1:] ))
         result("windows of the test computer itself that were closed", None, [e["v"] for e in ev if e["kind"] == "closed"])
-    result("text that arrived", None, txt[-1] if txt else "")
-    if "android" in who:
-        s = txt[-1] if txt else ""; result("English typed on the phone at the speed of a quick typist arrived in order", "hitypefastorder" in s, s); result("letters fired by a program in one burst, without any gap (information)", None, "in order: %s" % ("phone123" in s)); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s); result("Hebrew word typed again without pauses, letters in order", s.count("שלום") >= 2, s)
+    def phone():
+        result("English typed on the phone at the speed of a quick typist arrived in order", "hitypefastorder" in s, s); result("letters fired by a program in one burst, without any gap (information)", None, "in order: %s" % ("phone123" in s)); result("control: English and a dot from the Hebrew keyboard arrived", "ctl" in s and "." in s, s); result("Hebrew typed on the phone arrived", "שלום" in s, s); result("Hebrew word typed again without pauses, letters in order", s.count("שלום") >= 2, s)
         L = [l.strip() for l in s.split("\n")]; new = os.environ.get("APK_FIXED") == "1"; result("whole English words from the phone keyboard (swiped, and a suggestion that completes) arrived whole", "keyboard" in L and "thanks" in L, L)
         result("whole Hebrew words from the phone keyboard (swiped, two in a row, and a suggestion that completes) arrived whole", all(w in L for w in ("מקלדת", "שלום עולם", "תודה")), L)
         # the store version of the phone app has a known fault here, and the code says exactly what comes out of it. It is seen here once, and must be gone in the version with the fix
-        if new: result("a suggestion that replaces letters already typed arrived as chosen, English and Hebrew", "hello" in L[-6:] and "שלום" in L, L[-4:])
-        else: result("store version of the phone app, known fault with replaced letters (information)", None, "as the code says (heloo, שלמו): %s, arrived: %s" % ("heloo" in L and "שלמו" in L, L[-4:]))
+        result("a suggestion that replaces letters already typed arrived as chosen, English and Hebrew" if new else "store version of the phone app, known fault with replaced letters (information)", "hello" in L[-6:] and "שלום" in L if new else None, "the last lines: %s, as the code of the store version says (heloo, שלמו): %s" % (L[-4:], "heloo" in L and "שלמו" in L))
         result("a word swiped by finger on the phone's own keyboard (information)", None, L[1:2])
         result("which window was in front", None, [e["v"] for e in ev if e["kind"] == "front"][:12])
-    if pc:
+    def administrator():
         P = "C:/Users/Public/uac-"; read = lambda n: open(P + n + ".txt", "rb").read().decode("utf-16" if open(P + n + ".txt", "rb").read(2) == b"\xff\xfe" else "utf8", "replace").strip() if os.path.exists(P + n + ".txt") else None
         t0 = next((e["t"] for e in ev if e["kind"] == "uac"), None); asked = bool(t0) and any(e["kind"] == "desktop" and e["v"] != "Default" and 0 <= e["t"] - t0 < 100 for e in ev)
-        result("secure screen seen (Ctrl+Alt+Del, lock%s) and left again" % (", administrator prompt" if asked else ""), len([d for d in desk if d != "Default"]) >= 2 + asked and desk[-1] == "Default", desk)
-        result("administrator prompt approved from the remote side", asked and "S-1-16-12288" in (read("ok") or ""), "asked by: %s, secure screen came up: %s, program ran: %s, as administrator: %s, errors: %s %s, end of its own report: %s" % (read("asked"), asked, read("ok") is not None, "S-1-16-12288" in (read("ok") or ""), read("error1"), read("error2"), (read("ok") or "")[-150:]))
-    log = host_log(); kinds = {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}
-    mine = {k: log.count(v) for k, v in kinds.items()}
-    for w in who:
-        if fetch("done-" + w, "done/" + w, 30) and os.path.exists("done/%s/refused.json" % w):
-            theirs = json.load(open("done/%s/refused.json" % w))
+        judged("secure screen seen (Ctrl+Alt+Del, lock%s) and left again" % (", administrator prompt" if asked else ""), len([d for d in desk if d != "Default"]) >= 2 + asked and desk[-1] == "Default", desk, ("Ctrl+Alt+Del", "lock"))
+        judged("administrator prompt approved from the remote side", asked and "S-1-16-12288" in (read("ok") or ""), "asked by: %s, secure screen came up: %s, program ran: %s, as administrator: %s, errors: %s %s, end of its own report: %s" % (read("asked"), asked, read("ok") is not None, "S-1-16-12288" in (read("ok") or ""), read("error1"), read("error2"), (read("ok") or "")[-150:]), "administrator prompt")
+    def refusals():
+        mine = {k: log.count(v) for k, v in {"wrong": "Login refused: wrong password", "minute": "attempts in this minute", "total": "attempts in total"}.items()}
+        for w in who:
+            theirs = json.load(open("done/%s/refused.json" % w)) if got[w] and os.path.exists("done/%s/refused.json" % w) else None
             result("refusals: the service log agrees with the other computer (" + w + ")", None if os.environ.get("FINAL") != "1" else mine == theirs and mine["wrong"] > 0, "service log %s, other computer %s" % (mine, theirs))
-    for p in glob.glob(os.path.expanduser("~/rd-send-*.bin")):
-        b = open(p, "rb").read(); result("file received from the other computer is identical", hashlib.sha256(b).hexdigest()[:16] in p, "%s %d bytes" % (os.path.basename(p), len(b)))
-    if pc:
+    def received():
+        f = glob.glob(os.path.expanduser("~/rd-send-*.bin")); ok, size = whole("~/rd-send-*.bin")
+        judged("file received from the other computer is identical", ok, "%s %d bytes" % ([os.path.basename(p) for p in f], size), "files")
+    def middle():
         p = glob.glob(os.path.expanduser("~/rd-mid-*.bin")); b = open(p[0], "rb").read() if p else b""
-        result("locked in the middle of a series: the running copy ended well", bool(p and MID.get("locked") and MID["size"] < 80_000_000) and hashlib.sha256(b).hexdigest()[:16] in p[0], "at the lock %s bytes were here, at the end %d of 80000000" % (MID.get("size"), len(b)))
-        n = glob.glob(os.path.expanduser("~/rd-nxt-*")); result("locked in the middle of a series: nothing of the next file came", bool(p) and not n, [os.path.basename(x) for x in n])
-        k = [e["v"] for e in ev if e["kind"] == "copied"]; result("control: something was copied here while the screen was locked", bool(k) and not any("failed" in x for x in k), k[:4])
-        result("the service log says why files were refused", "files refused: this computer is locked" in log, log.count("files refused: this computer is locked"))
-        next_file(who[0], log, "locked in the middle of a series"); typed(["locked"], "locked")
-    if set(SAVER) & set(who): next_file(who[0], log, "screen saver"); judge_saver(ev, log)
+        judged("locked in the middle of a series: the running copy ended well", bool(p and MID.get("locked") and MID["size"] < 80_000_000) and hashlib.sha256(b).hexdigest()[:16] in p[0], "at the lock %s bytes were here, at the end %d of 80000000" % (MID.get("size"), len(b)), "locked in the middle")
+        n = glob.glob(os.path.expanduser("~/rd-nxt-*")); judged("locked in the middle of a series: nothing of the next file came", bool(p) and not n, [os.path.basename(x) for x in n], "locked in the middle", True)
+        k = [e["v"] for e in ev if e["kind"] == "copied"]; judged("control: something was copied here while the screen was locked", bool(k) and not any("failed" in x for x in k), k[:4], "locked: screen")
+        judged("the service log says why files were refused", "files refused: this computer is locked" in log, log.count("files refused: this computer is locked"), "locked: files, English")
+        next_file(who[0], log, "locked in the middle of a series", "locked in the middle"); typed("locked", "terminal", locked="locked: terminal")
+    step("clicks", clicks)
+    if set(POINTS) & set(who): step("the list of the review", judge, ev, log)
+    if pc: step("typing", typing); step("administrator prompt", administrator); step("locked in the middle", middle)
+    if "android" in who: step("phone", phone)
+    if pc or glob.glob(os.path.expanduser("~/rd-send-*.bin")): step("received", received)
+    if THEIRS or glob.glob("done/*/refused.json"): step("refusals", refusals)
+    if set(SAVER) & set(who): step("next file", next_file, who[0], log, "screen saver", "next file"); step("screen saver", judge_saver, ev, log)
     result("policy after the session", None, repr(snap()["sas"])); keep = re.compile(r"SAS|login|password|relay|punch|connection|session|error|direct|file", re.I); tot = 0
     with open("out/host-log.txt", "w", encoding="utf8") as f:
         for p in glob.glob(CFG + "/log/**/*.log", recursive=True):
@@ -352,5 +376,4 @@ def restart():
         # sign the user out: nobody is signed in, like after a restart. The job is lost here too
         s = ps("(Get-Process -Id $PID).SessionId"); print("signing out session", s, flush=True); print(sh("logoff " + s), flush=True); time.sleep(120)
 if __name__ == "__main__":
-    f = sys.argv[1]; {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall, "restart": restart}[f]()
-    print("failed checks:", FAILED)
+    f = sys.argv[1]; f_ = {"install": install, "seal": lambda: seal_all(sys.argv[2:]), "serve": lambda: serve(sys.argv[2:]), "direct": direct, "uninstall": uninstall, "restart": restart}; begin("host.py " + f); f_[f](); finish("host.py " + f)

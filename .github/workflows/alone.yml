@@ -16,19 +16,21 @@ env:
   RD_KEY: "cavO05W4yWbZVFwruhqov+TmDwVrk7dYjDt0tE1Hhp8="
 jobs:
   file:
-    if: contains(github.event.head_commit.message, '[alone]')
+    # [alone]: the two pairs that count, at the same time as the other tests. [alone-all]: also "out" and "old", and those wait until the other tests are over
+    if: contains(github.event.head_commit.message, '[alone]') || contains(github.event.head_commit.message, '[alone-all]')
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     outputs: { run: "${{ steps.w.outputs.run }}", file: "${{ steps.w.outputs.file }}" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with: { persist-credentials: false, sparse-checkout: "/.github/", sparse-checkout-cone-mode: false }
-      - run: bash .github/rdtest/turn.sh
+      - if: contains(github.event.head_commit.message, '[alone-all]')
+        run: bash .github/rdtest/turn.sh
       - id: w
         run: bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   host:
     needs: file
-    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11, old] } }
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[alone-all]') && '[\"alone\",\"alone11\",\"out\",\"out11\",\"old\"]' || '[\"alone\",\"alone11\"]') }}" } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52919555208' || needs.file.outputs.run }}", FILE: "${{ matrix.who == 'old' && '75a26d9e1519fb14f76b862fbd5774db' || needs.file.outputs.file }}" }
     runs-on: "${{ endsWith(matrix.who, '11') && 'windows-11-arm' || 'windows-2022' }}"
     # when every user is signed out, the agent of the test machine ends too. That is expected and is no result
@@ -62,12 +64,12 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   from:
     needs: file
-    strategy: { fail-fast: false, matrix: { who: [alone, alone11, out, out11, old] } }
+    strategy: { fail-fast: false, matrix: { who: "${{ fromJSON(contains(github.event.head_commit.message, '[alone-all]') && '[\"alone\",\"alone11\",\"out\",\"out11\",\"old\"]' || '[\"alone\",\"alone11\"]') }}" } }
     env: { WHO: "${{ matrix.who }}", BUILD_RUN: "${{ matrix.who == 'old' && '52919555208' || needs.file.outputs.run }}", FILE: "${{ matrix.who == 'old' && '75a26d9e1519fb14f76b862fbd5774db' || needs.file.outputs.file }}" }
     runs-on: windows-2022
     timeout-minutes: 160
@@ -97,6 +99,6 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-from-${{ matrix.who }}", path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py

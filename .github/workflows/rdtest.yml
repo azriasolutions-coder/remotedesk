@@ -82,9 +82,9 @@ jobs:
         with: { name: "evidence-host-${{ matrix.who }}", path: out, retention-days: 7 }
       - if: startsWith(matrix.who, 'restart')
         run: python .github/rdtest/host.py restart
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   win:
     needs: build
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[pc]')
@@ -126,9 +126,9 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "evidence-${{ matrix.who }}", path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   limit:
     if: false
     runs-on: windows-2022
@@ -159,9 +159,9 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-limit, path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   android:
     needs: build
     if: contains(github.event.head_commit.message, '[core]') || contains(github.event.head_commit.message, '[phone]')
@@ -203,6 +203,6 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-android, path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py

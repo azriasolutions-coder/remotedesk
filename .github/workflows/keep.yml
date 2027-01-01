@@ -76,7 +76,9 @@ jobs:
           grep -qE "issues? found" ../analyze.txt && ! grep -E "^ *error " ../analyze.txt
   file:
     # the compile steps come first. If one is red, or the build of the phone version is, no long test starts
+    # [keep-phone]: only the phone and the computer, when the compile steps of the same commits are green already
     needs: [seal, pages]
+    if: ${{ !failure() && !cancelled() && (contains(github.event.head_commit.message, '[keep]') || contains(github.event.head_commit.message, '[keep-phone]')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     outputs: { win: "${{ steps.w.outputs.run }}", sum: "${{ steps.w.outputs.file }}", apk: "${{ steps.p.outputs.run }}" }
@@ -89,6 +91,7 @@ jobs:
         run: MINUTES=150 bash .github/rdtest/built.sh remotedesk-windows.yml "$SOURCE" remotedesk-1.5.5-windows-x64
   computer:
     needs: file
+    if: ${{ !failure() && !cancelled() && needs.file.result == 'success' }}
     runs-on: windows-2022
     timeout-minutes: 100
     env: { WHO: keep, BUILD_RUN: "${{ needs.file.outputs.win }}", FILE: "${{ needs.file.outputs.sum }}" }
@@ -109,11 +112,12 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-computer-keep, path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
   phone:
     needs: file
+    if: ${{ !failure() && !cancelled() && needs.file.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
@@ -149,6 +153,6 @@ jobs:
       - if: always() && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: evidence-phone-keep, path: out, retention-days: 7 }
-      - name: red if any line failed
+      - name: red if a line failed or was not run, or if a program did not reach its last line
         if: always()
-        run: test -s out/results.txt && ! grep -a "^RESULT|FAIL" out/results.txt
+        run: python .github/rdtest/verdict.py
