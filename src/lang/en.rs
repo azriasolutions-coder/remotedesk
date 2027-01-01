@@ -311,6 +311,6 @@ pub static ref T: std::collections::HashMap<&'static str, &'static str> =
         ("saved-secrets-no-screen-lock-lost-tip", "This phone has no screen lock any more, so the passwords that were saved on it were removed. Set a screen lock in the settings of the phone to keep them again, or connect without keeping the password."),
         ("saved-secrets-no-screen-lock-tip", "This phone has no screen lock, so no password can be kept on it. Set a screen lock in the settings of the phone, or connect without keeping the password."),
         ("saved-secrets-failed-tip", "The phone could not open its protected storage, so the password is not kept. You can type it and connect."),
-        ("saved-secrets-lost-tip", "Passwords that were saved on this phone could not be moved to its protected storage and were removed. Type the password again."),
+        ("saved-secrets-lost-tip", "The protected storage of this phone could not take or open passwords that were saved here, so they were removed. Type the password again."),
     ].iter().cloned().collect();
 }
