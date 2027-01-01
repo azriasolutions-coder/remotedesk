@@ -9038,6 +9038,18 @@ mod test {
         assert!(answers[0].is_err() && answers[1].is_ok(), "{answers:?}");
     }
 
+    // The program was started a moment ago, perhaps just between the end of a saver and the lock.
+    #[tokio::test]
+    async fn remotedesk_saver_memory_no_files_in_the_first_seconds() {
+        screen(true, false);
+        MEMORY.with(|x| *x.borrow_mut() = Some(Default::default()));
+        time_passes(0.5).await;
+        let first = answer_to_a_file_connection(Some(true)).await;
+        time_passes(3.5).await;
+        let later = answer_to_a_file_connection(Some(true)).await;
+        assert_eq!([first, later], [Err(LOCKED_TEXT.to_owned()), Ok(())]);
+    }
+
     // Two files are fetched one after the other and the screen is locked during the first one.
     #[tokio::test]
     async fn remotedesk_files_a_running_copy_ends_well_and_the_next_one_is_refused() {
