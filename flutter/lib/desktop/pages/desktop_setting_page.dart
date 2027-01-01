@@ -2656,7 +2656,8 @@ class _AboutState extends State<_About> {
                       .marginSymmetric(vertical: 4.0)),
               if (!isWeb)
                 SelectionArea(
-                    child: Text('${translate('Fingerprint')}: $fingerprint')
+                    child: fingerprintWithLabel(
+                            translate('Fingerprint'), fingerprint)
                         .marginSymmetric(vertical: 4.0)),
               SelectionArea(
                   child: Text('${translate('ID')}: $myId')

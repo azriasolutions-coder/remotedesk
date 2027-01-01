@@ -158,17 +158,8 @@ class _ViewCameraTabPageState extends State<ViewCameraTabPage> {
             String msgConn = getConnectionText(
                 secure, direct, connectionType.stream_type.value);
             var msgFingerprint = '${translate('Fingerprint')}:\n';
-            var fingerprint = FingerprintState.find(key).value;
-            if (fingerprint.isEmpty) {
-              fingerprint = 'N/A';
-            }
-            if (fingerprint.length > 5 * 8) {
-              var first = fingerprint.substring(0, 39);
-              var second = fingerprint.substring(40);
-              msgFingerprint += '$first\n$second';
-            } else {
-              msgFingerprint += fingerprint;
-            }
+            final fingerprint = FingerprintState.find(key).value;
+            msgFingerprint += fingerprintLines(fingerprint);
 
             final tab = Row(
               mainAxisAlignment: MainAxisAlignment.center,

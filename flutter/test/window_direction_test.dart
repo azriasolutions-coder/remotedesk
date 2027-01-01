@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:desktop_multi_window/desktop_multi_window.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -236,6 +237,89 @@ void main() {
     });
   }
 
+  // Is every sign of the text right of the one before it, line by line?
+  bool inOrder(String text, String shown,
+      List<TextBox> Function(TextSelection) boxesOf) {
+    final start = shown.indexOf(text);
+    expect(start, isNonNegative, reason: shown);
+    Rect? last;
+    for (var i = start; i < start + text.length; i++) {
+      if (shown[i] == ' ') continue;
+      final box = boxesOf(TextSelection(baseOffset: i, extentOffset: i + 1))
+          .first
+          .toRect();
+      if (last != null && box.top == last.top && box.left <= last.left) {
+        return false;
+      }
+      last = box;
+    }
+    return true;
+  }
+
+  // As `pk_to_fingerprint` writes it. Both lines begin with a group of digits alone.
+  const line1 = '2182 a608 6a4f 11aa 90ce 4471 08bf c3d2';
+  const line2 = '7045 e19b 3318 bb0a 5f6e 2c94 d871 6603';
+  const fingerprint = '$line1 $line2';
+
+  test('direction: each line of a fingerprint keeps its order in Hebrew', () {
+    choose('he');
+    final lines = fingerprintLines(fingerprint).split('\n');
+    expect(lines.length, 2);
+    for (final (k, line) in [line1, line2].indexed) {
+      final painter = TextPainter(
+          text: TextSpan(
+              text: lines[k], style: const TextStyle(fontSize: 10)),
+          textDirection: rtl)
+        ..layout();
+      expect(inOrder(line, lines[k], painter.getBoxesForSelection), true,
+          reason: line);
+      painter.dispose();
+    }
+  });
+
+  test('direction control: a fingerprint is left alone in English', () {
+    choose('en');
+    expect(fingerprintLines(fingerprint), '$line1\n$line2');
+    expect(fingerprintLines('2182 a608'), '2182 a608');
+    expect(fingerprintLines(''), 'N/A');
+  });
+
+  for (final direction in [rtl, ltr]) {
+    final name = direction == rtl ? 'direction:' : 'direction control:';
+    testWidgets('$name the fingerprint in the settings, without hidden signs',
+        (tester) async {
+      choose(direction == rtl ? 'he' : 'en');
+      await tester.pumpWidget(windowOf(
+          direction,
+          (context) => Align(
+              alignment: Alignment.topLeft,
+              child: DefaultTextStyle(
+                  style: const TextStyle(fontSize: 8),
+                  child: fingerprintWithLabel(
+                      direction == rtl ? 'טביעת אצבע' : 'Fingerprint',
+                      fingerprint)))));
+      final found = find.textContaining(line1, findRichText: true);
+      expect(found, findsOneWidget);
+      final text = tester.renderObject<RenderParagraph>(found);
+      final shown = text.text.toPlainText();
+      expect(shown.contains(RegExp('[\u2066-\u2069]')), false);
+      expect(inOrder(fingerprint, shown, text.getBoxesForSelection), true);
+    });
+  }
+
+  test('direction: the name in the approval window keeps its order', () {
+    choose('he');
+    const name = '7@office';
+    final (first, last) = firstAndLast(name, nameOfTheOtherSide(name), rtl);
+    expect(first, lessThan(last));
+  });
+
+  test('direction: no hidden signs in the name of the other side', () {
+    choose('en');
+    expect(nameOfTheOtherSide('ab\u202Edc\u202C\u2067x\u2069'), 'abdcx');
+    expect(nameOfTheOtherSide('office'), 'office');
+  });
+
   test('direction control: no window was forgotten', () {
     String read(FileSystemEntity f) => (f as File).readAsStringSync();
     int count(String text, String what) => what.allMatches(text).length;
@@ -254,6 +338,16 @@ void main() {
     for (final page in ['remote_page', 'view_camera_page']) {
       final text = read(File('lib/desktop/pages/$page.dart'));
       expect(count(text, 'return alwaysLeftToRight(Stack('), 1, reason: page);
+    }
+    for (final (page, what) in [
+      ('remote_tab_page', 'fingerprintLines(fingerprint)'),
+      ('view_camera_tab_page', 'fingerprintLines(fingerprint)'),
+      ('desktop_setting_page', 'fingerprintWithLabel('),
+      ('server_page', 'nameOfTheOtherSide(client.name)'),
+      ('server_page', r'keepOrder("(${client.peerId})")'),
+    ]) {
+      final text = read(File('lib/desktop/pages/$page.dart'));
+      expect(count(text, what), 1, reason: page);
     }
   });
 }

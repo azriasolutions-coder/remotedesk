@@ -485,7 +485,7 @@ class _CmHeaderState extends State<_CmHeader>
               children: [
                 FittedBox(
                     child: Text(
-                  client.name,
+                  nameOfTheOtherSide(client.name),
                   style: TextStyle(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -496,7 +496,7 @@ class _CmHeaderState extends State<_CmHeader>
                 )),
                 FittedBox(
                   child: Text(
-                    "(${client.peerId})",
+                    keepOrder("(${client.peerId})"),
                     style: TextStyle(color: Colors.white, fontSize: 14),
                   ),
                 ),

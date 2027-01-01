@@ -4380,6 +4380,22 @@ String keepOrder(String text) => directionOfTexts() == TextDirection.rtl
     ? '\u2066$text\u2069'
     : text;
 
+// RemoteDesk: people compare it by eye with the one at the other computer, so no line may be seen in
+// another order.
+String fingerprintLines(String value) {
+  if (value.isEmpty) return 'N/A';
+  if (value.length <= 5 * 8) return value;
+  return '${value.substring(0, 39)}\n${value.substring(40)}';
+}
+
+// RemoteDesk: the same where it can be selected and copied, so without hidden signs.
+Widget fingerprintWithLabel(String label, String value) =>
+    Text('$label: $value');
+
+// RemoteDesk: a name that the other side gave itself. Hidden signs in it could turn round what is
+// read before somebody lets it in.
+String nameOfTheOtherSide(String name) => name;
+
 // RemoteDesk: the terms page sits next to the privacy page.
 String remoteDeskTermsUrl() =>
     remoteDeskPrivacyUrl().replaceFirst('privacy.html', 'terms.html');
