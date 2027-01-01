@@ -3,32 +3,84 @@
 //! Windows calls the computer open for a moment between the end of a screen saver and the lock.
 //! Somebody who looks only in that moment cannot tell it from a computer that is in use. So one
 //! thread looks all the time, and files and terminals ask what it remembers.
+//!
+//! Whatever is not known counts as closed: the first seconds of the program, a thread that does not
+//! look, a question that Windows did not answer, the time in which the computer slept.
 
-/// Files and terminals stay closed for so long after a screen saver was last seen.
-const AFTER_A_SAVER: u64 = 3_000;
+/// Files and terminals stay closed for so long after a screen saver was last seen, or after nobody
+/// could have seen one.
+const AFTER_IT: u64 = 3_000;
+/// Nobody knows what happened since the last look when it is older than this.
+const A_PAUSE: u64 = 2_000;
+
+#[derive(Clone, Copy)]
+enum Why {
+    Saver,
+    JustStarted,
+    NotWatched,
+}
 
 /// All times are milliseconds of one clock that goes on while the computer sleeps.
 #[derive(Default)]
 pub(super) struct Memory {
-    seen: Option<u64>,
+    looked: Option<u64>,
+    closed: Option<(u64, Why)>,
+    written: Option<u64>,
 }
 
 impl Memory {
-    /// A look of the thread. `None` = Windows did not say whether a screen saver runs.
+    /// A look of the thread. `None` = Windows did not say whether a screen saver runs: that is no
+    /// look, and when it goes on, nobody watches.
     pub(super) fn watched(&mut self, now: u64, running: Option<bool>) {
-        if running == Some(true) {
-            self.seen = Some(now);
+        let Some(running) = running else {
+            return;
+        };
+        if running {
+            self.closed = Some((now, Why::Saver));
+        } else if self.looked.is_none() {
+            self.closed = Some((now, Why::JustStarted));
+        } else if self.is_paused(now) {
+            self.closed = Some((now, Why::NotWatched));
         }
+        self.looked = Some(now);
+    }
+
+    fn is_paused(&self, now: u64) -> bool {
+        self.looked.map_or(true, |t| now.saturating_sub(t) > A_PAUSE)
     }
 
     /// A connection looks once itself and then asks. Returns whether files and terminals are closed,
-    /// and a line for the log.
+    /// and a line for the log, once for a series of requests.
+    ///
+    /// Its look can only close. It must not count as a look of the thread: the first connection
+    /// after the computer slept would hide the pause.
     pub(super) fn ask(&mut self, now: u64, running: Option<bool>) -> (bool, Option<&'static str>) {
         if running == Some(true) {
-            self.seen = Some(now);
+            self.closed = Some((now, Why::Saver));
         }
-        let closed = self.seen.map_or(false, |t| now.saturating_sub(t) < AFTER_A_SAVER);
-        (closed, None)
+        let why = if self.is_paused(now) {
+            Some(Why::NotWatched)
+        } else {
+            self.closed
+                .filter(|(t, _)| now.saturating_sub(*t) < AFTER_IT)
+                .map(|(_, why)| why)
+        };
+        let mut text = match why {
+            Some(Why::JustStarted) => Some(
+                "This program has just started, so the computer counts as locked for 3 seconds",
+            ),
+            Some(Why::NotWatched) => Some(
+                "Nobody watched for a screen saver just now, so the computer counts as locked",
+            ),
+            Some(Why::Saver) | None => None,
+        };
+        if self.written.map_or(false, |t| now.saturating_sub(t) < AFTER_IT) {
+            text = None;
+        }
+        if text.is_some() {
+            self.written = Some(now);
+        }
+        (why.is_some(), text)
     }
 }
 
