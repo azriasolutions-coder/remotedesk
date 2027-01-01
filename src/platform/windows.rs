@@ -52,7 +52,7 @@ use winapi::{
             AllocateAndInitializeSid, DuplicateToken, EqualSid, FreeSid, GetTokenInformation,
         },
         shellapi::ShellExecuteW,
-        sysinfoapi::{GetNativeSystemInfo, SYSTEM_INFO},
+        sysinfoapi::{GetNativeSystemInfo, GetTickCount64, SYSTEM_INFO},
         winbase::*,
         wingdi::*,
         winnt::{
@@ -1317,6 +1317,11 @@ pub fn is_screen_saver_running() -> Option<bool> {
         )
     };
     (ok != FALSE).then(|| running != FALSE)
+}
+
+// Goes on while the computer sleeps. `Instant` does not promise that.
+pub fn milliseconds_since_windows_started() -> u64 {
+    unsafe { GetTickCount64() }
 }
 
 fn is_session_prelogin(session_id: u32) -> Option<bool> {

@@ -72,6 +72,8 @@ pub mod input_service {
 
 mod connection;
 mod login_failure_check;
+#[cfg(any(windows, test))]
+mod saver_watch;
 pub(crate) mod port_forward_mux;
 pub mod display_service;
 #[cfg(windows)]
@@ -684,6 +686,8 @@ pub async fn start_server(is_server: bool, no_server: bool) {
                 return;
             }
         }
+        #[cfg(windows)]
+        saver_watch::start();
         crate::common::set_server_running(true);
         if !cfg!(windows) || crate::is_server() {
             std::thread::spawn(move || {
