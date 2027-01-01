@@ -2002,6 +2002,16 @@ impl Connection<'_> {
         if !self.check_trusted_device().await {
             return false;
         }
+        // Here and not with the login request: only who proved the password may learn it.
+        #[cfg(any(windows, test))]
+        if self.terminal && !self.terminal_signed_in() && Self::is_nobody_signed_in() {
+            log::warn!("Connection for a terminal refused: nobody is signed in to this computer");
+            self.send_login_error_before_close(
+                "No active console user logged on, please connect and logon first.",
+            )
+            .await;
+            return false;
+        }
         if let Some(keep_alive) = self.prepare_terminal_login_for_authorization().await {
             return keep_alive;
         }
@@ -3240,16 +3250,6 @@ impl Connection<'_> {
             {
                 self.send_login_error_before_close(crate::client::LOGIN_MSG_OFFLINE)
                     .await;
-                return false;
-            }
-
-            #[cfg(any(windows, test))]
-            if self.terminal && !self.terminal_signed_in() && Self::is_nobody_signed_in() {
-                self.send_login_error(
-                    "No active console user logged on, please connect and logon first.",
-                )
-                .await;
-                sleep(1.).await;
                 return false;
             }
 
